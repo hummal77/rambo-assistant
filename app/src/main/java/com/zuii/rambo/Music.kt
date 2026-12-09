@@ -32,7 +32,10 @@ object Music {
         val q = query(cmd)
         when (Prefs.musicApp(c)) {
             "ytmusic" -> if (Actions.isInstalled(c, YTM) && playFromSearch(c, q, YTM)) return
-            "spotify" -> if (Actions.isInstalled(c, SPOTIFY) && playFromSearch(c, q, SPOTIFY)) return
+            "spotify" -> if (Actions.isInstalled(c, SPOTIFY)) {
+                RamboAccessibility.armMusic()
+                if (playFromSearch(c, q, SPOTIFY)) return
+            }
         }
         val id = cmd.s("_video_id")
         if (id.isNotBlank()) {

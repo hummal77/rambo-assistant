@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Rambo</string>
-    <string name="accessibility_desc">Lets Rambo press the Send button in WhatsApp after it writes your message. It only watches WhatsApp, and only for a few seconds after you ask it to send something.</string>
+    <string name="accessibility_desc">Lets Rambo press Send in WhatsApp after it writes your message, and press Play in Spotify after it searches your song. It only watches WhatsApp and Spotify, and only for a few seconds after you ask it to do something.</string>
 </resources>

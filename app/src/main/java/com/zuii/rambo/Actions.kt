@@ -14,7 +14,8 @@ data class Result(
     val reply: String,                 // shown on screen (Roman Urdu)
     val launched: Boolean = false,     // another app was opened
     val listenAgain: Boolean = false,  // Rambo asked a question
-    val speak: String? = null          // what the voice reads (Hindi/Urdu script for a natural accent)
+    val speak: String? = null,         // what the voice reads (Hindi/Urdu script for a natural accent)
+    val quiet: Boolean = false         // don't talk (e.g. music is starting)
 )
 
 /** Turns a Command into a real action on the phone. */
@@ -42,7 +43,7 @@ object Actions {
                 "set_reminder" -> Reminders.fromCommand(a, cmd)
                 "play_music" -> {
                     Music.play(a, cmd)
-                    Result(reply.ifBlank { "Chala $raha hun." }, launched = true)
+                    Result(reply.ifBlank { "Chala $raha hun." }, launched = true, quiet = true)
                 }
                 "open_app" -> openApp(a, cmd)
                 "whatsapp_message" -> WhatsApp.send(a, cmd.s("contact"), cmd.s("message"), reply)

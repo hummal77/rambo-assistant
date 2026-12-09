@@ -239,7 +239,7 @@ class AssistActivity : Activity() {
         Thread {
             // Short, simple commands (torch, timer, "YouTube kholo") run instantly without the internet.
             val words = text.trim().split(Regex("\\s+")).size
-            val quick = if (words <= 5) LocalParser.parse(text) else null
+            val quick = LocalParser.quickMusic(text) ?: if (words <= 5) LocalParser.parse(text) else null
             val cmd = quick ?: try {
                 Brain.think(app, text)
             } catch (e: Exception) {
@@ -259,6 +259,11 @@ class AssistActivity : Activity() {
         timing.visibility = View.VISIBLE
         replyView.text = res.reply
         busy = false
+        if (res.quiet) {
+            // Music is starting: no talking over it, close right away.
+            main.postDelayed({ close() }, 300)
+            return
+        }
         orb.mode = OrbView.Mode.SPEAKING
         Speaker.say(this, res.reply, res.speak) {
             if (!closing) orb.mode = OrbView.Mode.IDLE

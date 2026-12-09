@@ -180,6 +180,30 @@ Phone battery: ${if (battery >= 0) "$battery%" else "unknown"}
 
 /** Tiny offline fallback for basic commands when there is no internet / no API key. */
 object LocalParser {
+    // "play / bajao / sunao" always mean music; "chalao / lagao" only when a song word is there too
+    // (so "torch chalao" or "Instagram chalao" don't turn into songs).
+    private val strongVerb = Regex("\\b(play|bajao|baja|sunao|suna)\\b")
+    private val weakVerb = Regex("\\b(chalao|chala|chalado|lagao|laga)\\b")
+    private val songWord = Regex("\\b(song|songs|gana|gaana|gaane|gane|music|naat|qawwali|nasheed|track)\\b")
+    private val otherIntent = Regex("\\b(whatsapp|msg|message|bolo|bol|call|alarm|timer|yaad|remind|video|torch|flash|light|volume|kholo|open)\\b")
+    private val filler = setOf(
+        "oye", "oy", "hey", "rambo", "play", "chalao", "chala", "chalado", "do", "de", "dein", "bajao", "baja",
+        "sunao", "suna", "lagao", "laga", "song", "songs", "gana", "gaana", "gaane", "gane", "music", "ka", "ki", "ke",
+        "wala", "wali", "koi", "spotify", "pe", "par", "on", "mujhe", "zara", "please", "plz", "karo", "kar", "ek",
+        "acha", "achha", "sa", "mera", "meri", "hai", "the", "a", "me", "mein", "per", "youtube"
+    )
+
+    /** "Atif Aslam ka Tajdar e Haram chalao" -> play instantly, no AI round-trip. */
+    fun quickMusic(text: String): Command? {
+        val t = text.lowercase()
+        val isMusic = strongVerb.containsMatchIn(t) || (weakVerb.containsMatchIn(t) && songWord.containsMatchIn(t))
+        if (!isMusic || otherIntent.containsMatchIn(t)) return null
+        val q = t.replace(Regex("[^\\p{L}\\p{N} ]"), " ").split(Regex("\\s+"))
+            .filter { it.isNotBlank() && it !in filler }.joinToString(" ").trim()
+        if (q.length < 2) return null
+        return Command(JSONObject().put("action", "play_music").put("query", q).put("reply", "\u25B6  $q"))
+    }
+
     private val timeRe = Regex("(\\d{1,2})(?:[:.](\\d{2}))?\\s*(am|pm|baje|bje)?")
 
     fun parse(text: String): Command? {

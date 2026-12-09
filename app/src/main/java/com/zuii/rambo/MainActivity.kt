@@ -301,7 +301,7 @@ class MainActivity : Activity() {
         setup = listOf(
             SetupItem(R.drawable.ic_mic, "Permissions", "Mic, contacts, calls, location, notifications",
                 { runtimePerms().all { granted(it) } }, { requestPermissions(runtimePerms(), 1) }),
-            SetupItem(R.drawable.ic_access, "WhatsApp auto-send", "Accessibility → Rambo WhatsApp helper → ON",
+            SetupItem(R.drawable.ic_access, "WhatsApp send + Spotify play", "Accessibility → Rambo WhatsApp helper → ON",
                 { RamboAccessibility.isEnabled(this) }, {
                     Toast.makeText(this, "Turn ON \"Rambo WhatsApp helper\"", Toast.LENGTH_LONG).show()
                     startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
