@@ -92,7 +92,9 @@ object Speaker {
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
                     )
-                    mp.setDataSource(file.absolutePath)
+                    // Pass the file itself (not its path): the phone's media player runs in another
+                    // process and often isn't allowed to open files inside the app's private folder.
+                    java.io.FileInputStream(file).use { fis -> mp.setDataSource(fis.fd) }
                     mp.setOnCompletionListener {
                         it.release(); if (player === it) player = null
                         file.delete(); realBusy = false

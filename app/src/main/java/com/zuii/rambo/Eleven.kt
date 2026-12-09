@@ -98,7 +98,7 @@ object Eleven {
             .put("voice_settings", JSONObject().put("stability", 0.45).put("similarity_boost", 0.8))
         if (hindi && model != "eleven_multilingual_v2") body.put("language_code", "hi")
 
-        val conn = URL("$BASE/text-to-speech/$voice?output_format=mp3_22050_32").openConnection() as HttpURLConnection
+        val conn = URL("$BASE/text-to-speech/$voice?output_format=mp3_44100_128").openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 7000
