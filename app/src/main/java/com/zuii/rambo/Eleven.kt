@@ -17,6 +17,11 @@ object Eleven {
 
     /** Turns an ElevenLabs error into a short, clear Roman Urdu message. */
     fun explain(e: HttpError): String {
+        val raw = e.body.replace(Regex("\\s+"), " ").take(160)
+        return friendly(e) + "\n(HTTP ${e.code}: $raw)"
+    }
+
+    private fun friendly(e: HttpError): String {
         val b = e.body
         val status = try {
             val d = JSONObject(b).optJSONObject("detail")

@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private lateinit var keyEt: EditText
     private lateinit var elevenEt: EditText
     private lateinit var voiceIdEt: EditText
+    private lateinit var voiceStatus: TextView
     private lateinit var modelEt: EditText
     private lateinit var cmdEt: EditText
     private lateinit var langSp: Spinner
@@ -425,6 +426,11 @@ class MainActivity : Activity() {
 
         card.addView(Ui.ghostButton(this, "▶  Test voice") { testVoice() },
             Ui.lp().apply { topMargin = dp(14); marginStart = dp(6); marginEnd = dp(6) })
+        voiceStatus = Ui.text(this, "", 13f, Ui.MUTED).apply {
+            setPadding(dp(10), dp(12), dp(10), 0)
+            setTextIsSelectable(true)
+        }
+        card.addView(voiceStatus)
         add(card)
     }
 
@@ -536,9 +542,23 @@ class MainActivity : Activity() {
         else "السلام علیکم $name! میں ریمبو ہوں۔ بتائیے، آج میں آپ کی کیا مدد کر سکتا ہوں؟"
         val natural = if (Eleven.enabled(this) || Speaker.lang == "hi") hindi else if (Speaker.lang == "ur") urdu else null
         Toast.makeText(this, if (Eleven.enabled(this)) "Getting real voice…" else "Playing…", Toast.LENGTH_SHORT).show()
+        val real = Eleven.enabled(this)
+        voiceStatus.setTextColor(Ui.MUTED)
+        voiceStatus.text = when {
+            !real && Prefs.voiceEngine(this) == "eleven" -> "Real voice OFF: ElevenLabs key khali hai"
+            !real -> "Phone voice chal rahi hai (Voice engine = Phone voice)"
+            else -> "ElevenLabs se awaz mangwa raha hun\u2026  (voice: ${Prefs.elevenVoice(this).ifBlank { "auto" }})"
+        }
         Speaker.say(this, roman, natural) {
-            val err = Speaker.lastRealError
-            if (Eleven.enabled(this) && err.isNotBlank()) Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+            if (!real) return@say
+            if (Speaker.lastRealOk) {
+                voiceStatus.setTextColor(Ui.RED)
+                voiceStatus.text = "\u2705 Real voice chal gayi (ElevenLabs, model ${Prefs.get(this, "eleven_model")})"
+            } else {
+                voiceStatus.setTextColor(Ui.TEXT)
+                voiceStatus.text = "\u274C Real voice fail, backup chali.\n" + Speaker.lastRealError.ifBlank { "Wajah nahi mili" } +
+                    "\n\nYeh text long-press karke copy kar sakte ho."
+            }
         }
     }
 

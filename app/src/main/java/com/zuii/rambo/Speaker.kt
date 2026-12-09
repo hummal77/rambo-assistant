@@ -38,6 +38,7 @@ object Speaker {
     @Volatile private var realBusy = false
     /** Why the last ElevenLabs attempt failed ("" = it worked). Shown on Test voice. */
     @Volatile var lastRealError = ""
+    @Volatile var lastRealOk = false
     private var player: MediaPlayer? = null
     @Volatile private var sayToken = 0L
 
@@ -61,6 +62,8 @@ object Speaker {
             return
         }
         stop()
+        lastRealOk = false
+        lastRealError = ""
         val token = System.nanoTime()
         sayToken = token
         realBusy = true
@@ -95,7 +98,8 @@ object Speaker {
                         file.delete(); realBusy = false
                         onDone?.invoke()
                     }
-                    mp.setOnErrorListener { p, _, _ ->
+                    mp.setOnErrorListener { p, what, extra ->
+                        lastRealError = "Awaz aa gayi thi lekin phone pe play nahi hui (player error $what/$extra)"
                         p.release(); if (player === p) player = null
                         file.delete(); realBusy = false
                         speak(phoneText, onDone)
@@ -103,7 +107,10 @@ object Speaker {
                     }
                     mp.prepare()
                     mp.start()
+                    lastRealError = ""
+                    lastRealOk = true
                 } catch (e: Exception) {
+                    lastRealError = "Awaz aa gayi thi lekin play nahi hui: ${e.message}"
                     realBusy = false
                     file.delete()
                     speak(phoneText, onDone)
