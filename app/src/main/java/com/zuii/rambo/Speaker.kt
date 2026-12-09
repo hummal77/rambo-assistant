@@ -36,6 +36,8 @@ object Speaker {
     fun isReady() = ready
 
     @Volatile private var realBusy = false
+    /** Why the last ElevenLabs attempt failed ("" = it worked). Shown on Test voice. */
+    @Volatile var lastRealError = ""
     private var player: MediaPlayer? = null
     @Volatile private var sayToken = 0L
 
@@ -64,7 +66,13 @@ object Speaker {
         realBusy = true
         val text = natural?.takeIf { it.isNotBlank() } ?: display
         Thread {
-            val file = try { Eleven.synth(app, text) } catch (e: Exception) { null }
+            val file = try {
+                Eleven.synth(app, text).also { lastRealError = "" }
+            } catch (e: HttpError) {
+                lastRealError = Eleven.explain(e); null
+            } catch (e: Exception) {
+                lastRealError = "ElevenLabs: ${e.message ?: "internet check karo"}"; null
+            }
             main.post {
                 if (sayToken != token) return@post  // something newer started talking
                 if (file == null) {

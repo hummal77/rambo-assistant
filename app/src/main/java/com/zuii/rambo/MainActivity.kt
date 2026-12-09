@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private lateinit var nameEt: EditText
     private lateinit var keyEt: EditText
     private lateinit var elevenEt: EditText
+    private lateinit var voiceIdEt: EditText
     private lateinit var modelEt: EditText
     private lateinit var cmdEt: EditText
     private lateinit var langSp: Spinner
@@ -414,6 +415,8 @@ class MainActivity : Activity() {
         field(elevenBlock, R.drawable.ic_mic, "Real voice", elevenVoiceSp)
         elevenBlock.addView(Ui.ghostButton(this, "Load my ElevenLabs voices") { save(); loadElevenVoices(silent = false) },
             Ui.lp().apply { topMargin = dp(10); marginStart = dp(6); marginEnd = dp(6) })
+        voiceIdEt = Ui.input(this, "Optional: paste a Voice ID", Prefs.get(this, "eleven_voice_manual", ""))
+        field(elevenBlock, R.drawable.ic_edit, "Or Voice ID (ElevenLabs \u2192 voice \u2192 \u22EF \u2192 Copy voice ID)", voiceIdEt)
         elevenBlock.visibility = if (engine == "eleven") View.VISIBLE else View.GONE
         card.addView(elevenBlock)
 
@@ -468,7 +471,10 @@ class MainActivity : Activity() {
         val pv = phoneVoiceSp.selectedItemPosition
         if (phoneVoices.isNotEmpty() && pv in phoneVoices.indices) Prefs.put(this, "voice", phoneVoices[pv].name)
         val ev = elevenVoiceSp.selectedItemPosition
-        if (elevenVoices.isNotEmpty() && ev in elevenVoices.indices) Prefs.put(this, "eleven_voice", elevenVoices[ev].id)
+        val manual = voiceIdEt.text.toString().trim()
+        Prefs.put(this, "eleven_voice_manual", manual)
+        if (manual.isNotBlank()) Prefs.put(this, "eleven_voice", manual)
+        else if (elevenVoices.isNotEmpty() && ev in elevenVoices.indices) Prefs.put(this, "eleven_voice", elevenVoices[ev].id)
         Speaker.applyVoice()
         updateGreeting()
     }
@@ -496,7 +502,7 @@ class MainActivity : Activity() {
             val msg = try {
                 list = Eleven.voices(app); "ok"
             } catch (e: HttpError) {
-                if (e.code == 401) "Key galat hai ya 'Voices: Read' permission off hai" else "ElevenLabs error ${e.code}"
+                Eleven.explain(e)
             } catch (e: Exception) {
                 "Internet check karo"
             }
@@ -509,7 +515,8 @@ class MainActivity : Activity() {
                     return@post
                 }
                 Ui.setLabels(this, elevenVoiceSp, elevenVoices.map {
-                    if (it.gender.isNotBlank()) "${it.name}  ·  ${it.gender}" else it.name
+                    val tag = if (it.category == "premade") "  ·  free ✓" else "  ·  library"
+                    (if (it.gender.isNotBlank()) "${it.name}  ·  ${it.gender}" else it.name) + tag
                 })
                 val idx = elevenVoices.indexOfFirst { it.id == Prefs.elevenVoice(this) }
                 elevenVoiceSp.setSelection(if (idx < 0) 0 else idx)
@@ -529,7 +536,10 @@ class MainActivity : Activity() {
         else "السلام علیکم $name! میں ریمبو ہوں۔ بتائیے، آج میں آپ کی کیا مدد کر سکتا ہوں؟"
         val natural = if (Eleven.enabled(this) || Speaker.lang == "hi") hindi else if (Speaker.lang == "ur") urdu else null
         Toast.makeText(this, if (Eleven.enabled(this)) "Getting real voice…" else "Playing…", Toast.LENGTH_SHORT).show()
-        Speaker.say(this, roman, natural)
+        Speaker.say(this, roman, natural) {
+            val err = Speaker.lastRealError
+            if (Eleven.enabled(this) && err.isNotBlank()) Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun toggleWake() {

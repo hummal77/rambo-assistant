@@ -6,7 +6,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-data class ElevenVoice(val id: String, val name: String, val gender: String)
+data class ElevenVoice(val id: String, val name: String, val gender: String, val category: String)
 
 /** ElevenLabs: very human-sounding voices (free plan ~10 min of speech per month). */
 object Eleven {
@@ -14,6 +14,27 @@ object Eleven {
     private val models = listOf("eleven_flash_v2_5", "eleven_turbo_v2_5", "eleven_multilingual_v2")
 
     fun enabled(c: Context) = Prefs.voiceEngine(c) == "eleven" && Prefs.elevenKey(c).isNotBlank()
+
+    /** Turns an ElevenLabs error into a short, clear Roman Urdu message. */
+    fun explain(e: HttpError): String {
+        val b = e.body
+        val status = try {
+            val d = JSONObject(b).optJSONObject("detail")
+            (d?.optString("status") ?: "") + " " + (d?.optString("message") ?: "")
+        } catch (x: Exception) { b }
+        val s = status.lowercase()
+        return when {
+            s.contains("free_users_not_allowed") || s.contains("library") ->
+                "Yeh Voice Library ki awaz hai: free plan pe app mein nahi chalti. List se 'premade' awaz chuno (ya ElevenLabs Starter plan lo)"
+            s.contains("missing_permissions") || s.contains("permission") ->
+                "Key mein permission nahi: ElevenLabs pe key edit karo, 'Voices: Read' + 'Text to Speech' ON karo"
+            s.contains("unusual_activity") || s.contains("unusual activity") ->
+                "ElevenLabs ne free account rok diya (VPN band karo, ya naya account try karo)"
+            s.contains("quota") || s.contains("credits") -> "ElevenLabs ke free credits khatam ho gaye"
+            s.contains("invalid_api_key") || e.code == 401 -> "Key ghalat hai. Dobara copy karke paste karo (aage peeche space na ho)"
+            else -> "ElevenLabs error ${e.code}: ${status.trim().take(120)}"
+        }
+    }
 
     /** Your ElevenLabs voices (premade + ones you added from the Voice Library). Girls first. */
     fun voices(c: Context): List<ElevenVoice> {
@@ -32,7 +53,7 @@ object Eleven {
             for (i in 0 until arr.length()) {
                 val v = arr.getJSONObject(i)
                 val gender = v.optJSONObject("labels")?.optString("gender", "") ?: ""
-                out.add(ElevenVoice(v.optString("voice_id"), v.optString("name"), gender.lowercase()))
+                out.add(ElevenVoice(v.optString("voice_id"), v.optString("name"), gender.lowercase(), v.optString("category", "")))
             }
             return out.sortedWith(compareBy({ if (it.gender == "female") 0 else 1 }, { it.name }))
         } finally {
