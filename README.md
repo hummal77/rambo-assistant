@@ -37,6 +37,12 @@ A personal voice assistant for Android. Say **"Oye Rambo"**, wait for the beep, 
 - **Kharche** tracker, **Calendar** events, **personalities** (Dost / Serious / Funny / Coach), **translator mode**
 - **Chat tab**, **floating bubble**, **5 themes**, **app lock**
 
+### New in v3.1
+- **Animated Rambo face**: blinks, looks around, thinks, talks, smiles and frowns
+- **Jarvis sounds & vibration** made in code
+- **Interrupt**: say "Stop" / "Wait" or tap while Rambo talks
+- **This week dashboard**: commands per day, streak, most used, kharcha, open tasks
+
 Plus: conversation mode, message announcements, battery alerts, Groq backup brain, a home-screen widget and a Quick Settings tile.
 
 **Cost: Rs 0.** The wake word runs offline on the phone (Vosk), speech uses Android's built-in recognizer, and the brain is Google's free Gemini API tier.

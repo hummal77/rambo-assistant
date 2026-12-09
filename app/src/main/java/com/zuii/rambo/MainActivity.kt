@@ -68,6 +68,7 @@ class MainActivity : Activity() {
     private lateinit var wakeSwitch: Switch
     private lateinit var wakeSub: TextView
     private lateinit var infoRow: LinearLayout
+    private lateinit var dashBox: LinearLayout
     private lateinit var recentBox: LinearLayout
     private lateinit var cmdEt: EditText
     private var ignoreSwitch = false
@@ -600,6 +601,11 @@ class MainActivity : Activity() {
         infoRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         col.addView(infoRow)
 
+        // weekly dashboard
+        col.addView(Ui.sectionLabel(this, "This week"))
+        dashBox = Ui.card(this).apply { setPadding(dp(16), dp(16), dp(16), dp(16)) }
+        col.addView(dashBox)
+
         // quick commands
         col.addView(Ui.sectionLabel(this, "Quick commands"))
         val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
@@ -696,6 +702,84 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun refreshDash() {
+        if (!::dashBox.isInitialized) return
+        dashBox.removeAllViews()
+        val week = Stats.week(this)
+        val total = week.sumOf { it.count }
+        val streak = Stats.streak(this)
+
+        // headline: total + streak
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val t = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        t.addView(Ui.text(this, total.toString(), 34f, Ui.TEXT, Ui.BOLD))
+        t.addView(Ui.text(this, "commands in 7 days", 12.5f, Ui.MUTED))
+        top.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(Ui.text(this, "\uD83D\uDD25 $streak day streak", 12.5f, Ui.RED, Ui.BOLD).apply {
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = Ui.rounded(this@MainActivity, Ui.RED_SOFT, 100)
+        })
+        dashBox.addView(top)
+
+        // bar chart (one bar per day, today on the right)
+        val maxV = maxOf(1, week.maxOf { it.count })
+        val chart = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            setPadding(0, dp(18), 0, 0)
+        }
+        week.forEachIndexed { i, d ->
+            val colm = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
+            }
+            val isToday = i == week.size - 1
+            colm.addView(Ui.text(this, if (d.count > 0) d.count.toString() else "", 10.5f, if (isToday) Ui.TEXT else Ui.DIM, Ui.BOLD).apply {
+                gravity = Gravity.CENTER
+            })
+            val h = dp(6) + (dp(84) * d.count / maxV)
+            val bar = View(this).apply {
+                background = if (d.count == 0) Ui.rounded(this@MainActivity, Ui.SURFACE2, 8)
+                else GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                    intArrayOf(if (isToday) Ui.RED_DARK else Ui.mix(Ui.RED_DARK, Ui.SURFACE2, 0.45f), if (isToday) Ui.RED else Ui.mix(Ui.RED, Ui.SURFACE2, 0.4f))
+                ).apply { cornerRadius = Ui.dpf(this@MainActivity, 8f) }
+            }
+            colm.addView(bar, LinearLayout.LayoutParams(dp(22), h).apply { topMargin = dp(4) })
+            colm.addView(Ui.text(this, d.label, 11f, if (isToday) Ui.TEXT else Ui.MUTED, Ui.MEDIUM).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0)
+            })
+            chart.addView(colm, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            // grow-in animation
+            bar.scaleY = 0f
+            bar.pivotY = h.toFloat()
+            bar.animate().scaleY(1f).setStartDelay(i * 45L).setDuration(380).start()
+        }
+        dashBox.addView(chart, Ui.lp())
+
+        // three small tiles
+        val tiles = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(16), 0, 0) }
+        val topAct = Stats.topActions(this, 1).firstOrNull()
+        val weekAgo = System.currentTimeMillis() - 7 * 24 * 60 * 60 * 1000L
+        val spent = Expenses.all(this).filter { it.at > weekAgo }.sumOf { it.amount }
+        val openTasks = Memory.todos(this).count { !it.done }
+        fun tile(icon: Int, value: String, label: String) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.rounded(this@MainActivity, Ui.SURFACE2, 16)
+            setPadding(dp(12), dp(12), dp(10), dp(12))
+            addView(Ui.icon(this@MainActivity, icon, Ui.RED, 18))
+            addView(Ui.text(this@MainActivity, value, 15f, Ui.TEXT, Ui.BOLD).apply { setPadding(0, dp(8), 0, 0); maxLines = 1 })
+            addView(Ui.text(this@MainActivity, label, 11f, Ui.MUTED).apply { maxLines = 1 })
+        }
+        listOf(
+            tile(R.drawable.ic_bolt, topAct?.let { Stats.nice(it.first) } ?: "\u2014", "Most used"),
+            tile(R.drawable.ic_wallet, "Rs ${"%,d".format(spent)}", "Kharcha"),
+            tile(R.drawable.ic_list, openTasks.toString(), "Open tasks")
+        ).forEachIndexed { i, v ->
+            tiles.addView(v, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = dp(8) })
+        }
+        dashBox.addView(tiles, Ui.lp())
+    }
+
     private fun until(at: Long): String {
         val m = ((at - System.currentTimeMillis()) / 60000).coerceAtLeast(0)
         return if (m >= 60) "in ${m / 60}h ${m % 60}m" else "in ${m}m"
@@ -715,6 +799,7 @@ class MainActivity : Activity() {
         ignoreSwitch = false
         wakeSub.text = if (on) "Listening for “Oye Rambo”" else "Off — turn on for hands-free"
         refreshInfo()
+        refreshDash()
 
         recentBox.removeAllViews()
         val chats = Memory.chats(this).takeLast(5).reversed()
@@ -1078,6 +1163,9 @@ class MainActivity : Activity() {
             row.addView(sw, LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(10) })
         }
         card.addView(row)
+        card.addView(Ui.text(this, "Rambo\u2019s look", 13f, Ui.MUTED, Ui.MEDIUM).apply { setPadding(0, dp(16), 0, dp(10)) })
+        card.addView(Ui.segmented(this, listOf("face" to "Animated face", "core" to "Glowing core"),
+            Prefs.get(this, "avatar", "face")) { Prefs.put(this, "avatar", it); save(); recreate() })
         card.addView(Ui.text(this, "Rambo\u2019s personality", 13f, Ui.MUTED, Ui.MEDIUM).apply { setPadding(0, dp(16), 0, dp(10)) })
         card.addView(Ui.segmented(this, listOf("dost" to "Dost", "serious" to "Serious", "funny" to "Funny", "motivational" to "Coach"),
             Prefs.persona(this)) { Prefs.put(this, "persona", it) })
@@ -1099,6 +1187,10 @@ class MainActivity : Activity() {
             Ui.lp().apply { marginStart = dp(64); marginEnd = dp(10); bottomMargin = dp(8) })
         toggle(R.drawable.ic_wave, "Conversation mode", "After a reply, keep listening for your next sentence",
             "f_conv", Prefs.conversation(this))
+        toggle(R.drawable.ic_speaker, "Jarvis sounds & vibration", "Little sci-fi chimes when Rambo wakes, listens and finishes",
+            "f_fx", Prefs.getBool(this, "f_fx", true)) { if (Prefs.getBool(this, "f_fx", true)) SoundFx.done(this) }
+        toggle(R.drawable.ic_mute, "Interrupt Rambo", "Say \u201CStop\u201D or \u201CWait\u201D (or tap) while he talks",
+            "f_interrupt", Prefs.getBool(this, "f_interrupt", true))
         toggle(R.drawable.ic_chat, "Announce new messages", "“Billa ka WhatsApp: kahan ho?”",
             "f_announce", Prefs.announce(this))
         toggle(R.drawable.ic_call, "Call announcer", "\u201CBilla ki call aa rahi hai\u201D + Utha lo / Kaat do",

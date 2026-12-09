@@ -29,6 +29,7 @@ object Actions {
 
     fun execute(a: Activity, cmd: Command): Result {
         val r = perform(a, cmd)
+        try { Stats.log(a, cmd.action) } catch (_: Exception) {}
         // If we kept the AI's own reply, also use its Hindi/Urdu-script version for the voice.
         val sp = cmd.s("speak")
         return if (sp.isNotBlank() && r.reply == cmd.reply) r.copy(speak = sp) else r

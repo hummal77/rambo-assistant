@@ -6,28 +6,57 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RadialGradient
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.animation.LinearInterpolator
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/** Rambo's glowing red "core". Breathes when idle, ripples + grows with your voice when listening. */
+/**
+ * Rambo's glowing core. Two looks:
+ *  - "face": a living face with eyes that blink, look around, think, talk and smile / frown
+ *  - "core": the classic glowing sphere with an icon
+ * Breathes when idle, ripples + grows with your voice when listening.
+ */
 class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : View(context) {
 
-    enum class Mode { IDLE, LISTENING, THINKING, SPEAKING }
+    enum class Mode { IDLE, LISTENING, THINKING, SPEAKING, HAPPY, SAD }
 
     var mode: Mode = Mode.IDLE
-        set(v) { field = v; invalidate() }
+        set(v) {
+            field = v
+            if (v == Mode.HAPPY || v == Mode.SAD) moodUntil = t + 1.8f
+            invalidate()
+        }
 
     private var level = 0f          // smoothed mic level 0..1
     private var targetLevel = 0f
-    private var t = 0f              // animation clock
+    private var t = 0f              // animation clock (seconds)
+    private var moodUntil = 0f
+    private var nextBlink = 2.5f
+    private var blinkStart = -1f
+    private var lookX = 0f
+    private var lookY = 0f
+    private var lookTargetX = 0f
+    private var lookTargetY = 0f
+    private var nextLook = 1.5f
+
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
     private val core = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val eye = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val eyeGlow = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+    }
     private val icon: Drawable? = context.getDrawable(iconRes)?.mutate()
+
+    /** The face is used for the main Rambo core (mic icon) when the avatar setting is "face". */
+    private val face: Boolean = iconRes == R.drawable.ic_mic && Prefs.get(context, "avatar", "face") == "face"
 
     private val clock = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 1000
@@ -36,12 +65,18 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
         addUpdateListener {
             t += 0.016f
             level += (targetLevel - level) * 0.25f
+            if ((mode == Mode.HAPPY || mode == Mode.SAD) && t > moodUntil) mode = Mode.IDLE
             invalidate()
         }
     }
 
     fun setLevel(v: Float) {
         targetLevel = v.coerceIn(0f, 1f)
+    }
+
+    /** Quick reaction: smile (true) or sad face (false). */
+    fun react(happy: Boolean) {
+        mode = if (happy) Mode.HAPPY else Mode.SAD
     }
 
     override fun onAttachedToWindow() {
@@ -62,7 +97,7 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
         val base = maxR * 0.52f
 
         val breathe = when (mode) {
-            Mode.IDLE -> 0.03f * sin(t * 2.2f)
+            Mode.IDLE, Mode.HAPPY, Mode.SAD -> 0.03f * sin(t * 2.2f)
             Mode.THINKING -> 0.05f * sin(t * 7f)
             Mode.SPEAKING -> 0.06f * sin(t * 9f) + 0.04f
             Mode.LISTENING -> 0.02f * sin(t * 3f) + level * 0.22f
@@ -78,7 +113,7 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
         )
         canvas.drawCircle(cx, cy, glowR, glow)
 
-        // 2. ripple rings (listening / speaking)
+        // 2. ripple rings (listening / speaking / thinking)
         if (mode == Mode.LISTENING || mode == Mode.SPEAKING || mode == Mode.THINKING) {
             for (i in 0 until 3) {
                 val p = ((t * 0.55f) + i / 3f) % 1f
@@ -104,13 +139,107 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
         )
         canvas.drawCircle(cx, cy, r, core)
 
-        // 4. icon in the middle
+        // 4. face or icon
+        if (face) drawFace(canvas, cx, cy, r) else drawIcon(canvas, cx, cy, r)
+    }
+
+    private fun drawIcon(canvas: Canvas, cx: Float, cy: Float, r: Float) {
         icon?.let {
             val s = (r * 0.42f).toInt()
             it.setTint(Color.WHITE)
             it.alpha = if (mode == Mode.THINKING) (160 + 90 * sin(t * 6f)).toInt().coerceIn(60, 255) else 255
             it.setBounds((cx - s).toInt(), (cy - s).toInt(), (cx + s).toInt(), (cy + s).toInt())
             it.draw(canvas)
+        }
+    }
+
+    private fun drawFace(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+        // --- where the eyes look
+        if (t > nextLook) {
+            nextLook = t + 1.2f + (abs(sin(t * 13.7f)) * 2.5f)
+            lookTargetX = sin(t * 3.1f) * 0.11f
+            lookTargetY = cos(t * 2.3f) * 0.05f
+        }
+        when (mode) {
+            Mode.THINKING -> { lookTargetX = 0.14f; lookTargetY = -0.13f }   // looking up, "hmm"
+            Mode.LISTENING -> { lookTargetX = 0f; lookTargetY = 0f }        // looking at you
+            else -> {}
+        }
+        lookX += (lookTargetX - lookX) * 0.12f
+        lookY += (lookTargetY - lookY) * 0.12f
+
+        // --- blinking (every few seconds, quicker when listening)
+        if (blinkStart < 0 && t > nextBlink) blinkStart = t
+        var open = 1f
+        if (blinkStart >= 0) {
+            val b = (t - blinkStart) / 0.16f
+            open = if (b < 0.5f) 1f - b * 2f else (b - 0.5f) * 2f
+            if (b >= 1f) {
+                blinkStart = -1f
+                nextBlink = t + 2.2f + abs(sin(t * 7.3f)) * 3.5f
+                open = 1f
+            }
+        }
+        open = open.coerceIn(0.08f, 1f)
+
+        val eyeW = r * 0.2f
+        var eyeH = r * 0.34f
+        if (mode == Mode.LISTENING) eyeH *= 1f + level * 0.25f + 0.08f
+        val gapX = r * 0.3f
+        val ex = cx + lookX * r
+        val ey = cy - r * 0.1f + lookY * r
+        eyeGlow.shader = RadialGradient(ex, ey, r * 0.9f, Ui.alpha(Color.WHITE, 70), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        canvas.drawCircle(ex, ey, r * 0.9f, eyeGlow)
+
+        line.strokeWidth = r * 0.075f
+        when (mode) {
+            Mode.HAPPY -> {
+                // ^ ^ eyes and a big smile
+                for (sx in listOf(-1, 1)) {
+                    val x = ex + sx * gapX
+                    val rect = RectF(x - eyeW * 0.8f, ey - eyeH * 0.15f, x + eyeW * 0.8f, ey + eyeH * 0.55f)
+                    canvas.drawArc(rect, 200f, 140f, false, line)
+                }
+                canvas.drawArc(RectF(cx - r * 0.3f, cy + r * 0.05f, cx + r * 0.3f, cy + r * 0.42f), 20f, 140f, false, line)
+            }
+            Mode.SAD -> {
+                for (sx in listOf(-1, 1)) {
+                    val x = ex + sx * gapX
+                    canvas.drawRoundRect(RectF(x - eyeW / 2, ey, x + eyeW / 2, ey + eyeH * 0.45f), eyeW / 2, eyeW / 2, eye)
+                }
+                canvas.drawArc(RectF(cx - r * 0.22f, cy + r * 0.32f, cx + r * 0.22f, cy + r * 0.55f), 200f, 140f, false, line)
+            }
+            else -> {
+                // normal eyes (rounded pills) that blink
+                val h = eyeH * open
+                for (sx in listOf(-1, 1)) {
+                    val x = ex + sx * gapX
+                    canvas.drawRoundRect(RectF(x - eyeW / 2, ey - h / 2, x + eyeW / 2, ey + h / 2), eyeW / 2, eyeW / 2, eye)
+                }
+                // mouth
+                when (mode) {
+                    Mode.SPEAKING -> {
+                        val talk = (abs(sin(t * 11f)) * 0.6f + abs(sin(t * 7.3f + 1f)) * 0.4f)
+                        val mh = r * (0.04f + 0.16f * talk)
+                        val mw = r * 0.34f
+                        canvas.drawRoundRect(RectF(cx - mw / 2, cy + r * 0.36f - mh / 2, cx + mw / 2, cy + r * 0.36f + mh / 2), mh / 2, mh / 2, eye)
+                    }
+                    Mode.THINKING -> {
+                        // three dots going round: "soch raha hun"
+                        for (i in 0 until 3) {
+                            val a = t * 4f + i * 2.09f
+                            canvas.drawCircle(cx + cos(a) * r * 0.14f, cy + r * 0.4f + sin(a) * r * 0.05f, r * 0.045f, eye)
+                        }
+                    }
+                    Mode.LISTENING -> {
+                        val mw = r * (0.12f + level * 0.12f)
+                        canvas.drawCircle(cx, cy + r * 0.38f, mw / 2, eye)
+                    }
+                    else -> {
+                        canvas.drawArc(RectF(cx - r * 0.16f, cy + r * 0.2f, cx + r * 0.16f, cy + r * 0.42f), 25f, 130f, false, line)
+                    }
+                }
+            }
         }
     }
 }

@@ -129,7 +129,10 @@ class AssistActivity : Activity() {
                 setStroke(1, Ui.EDGE)
             }
             isClickable = true
-            setOnClickListener { if (!busy) listen() }
+            setOnClickListener {
+                if (Speaker.isSpeaking()) interrupt()      // tap while Rambo talks = stop and listen
+                else if (!busy) listen()
+            }
         }
 
         // grab handle
@@ -202,6 +205,7 @@ class AssistActivity : Activity() {
             main.postDelayed({ close() }, 3000)
             return
         }
+        WakeWordService.instance?.stopBargeIn()
         sr?.destroy()
         val r = SpeechRecognizer.createSpeechRecognizer(this)
         sr = r
@@ -230,6 +234,10 @@ class AssistActivity : Activity() {
     }
 
     private fun beep() {
+        if (Prefs.getBool(this, "f_fx", true)) {
+            SoundFx.listen(this)
+            return
+        }
         try {
             val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 70)
             tg.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
@@ -252,7 +260,7 @@ class AssistActivity : Activity() {
         }
         override fun onError(error: Int) {
             if (busy) return
-            orb.mode = OrbView.Mode.IDLE
+            orb.react(false)
             if (callMode) {
                 main.postDelayed({ if (!closing && callMode) listen() }, 500)
                 return
@@ -282,6 +290,19 @@ class AssistActivity : Activity() {
     }
 
     private var lastHeard = ""
+    private var interrupted = false
+
+    /** Stop talking right now and listen to the user instead. */
+    private fun interrupt() {
+        interrupted = true
+        WakeWordService.instance?.stopBargeIn()
+        Speaker.stop()
+        SoundFx.interrupt(this)
+        main.postDelayed({ if (!closing) listen() }, 250)
+    }
+
+    private val failWords = Regex("nahi mil|nahi hai|nahi hui|nahi ho|masla|permission|galat|ghalat|nahi chal|fail|error", RegexOption.IGNORE_CASE)
+    private fun looksFailed(reply: String) = failWords.containsMatchIn(reply) && reply.length < 160
 
     private fun handle(text: String) {
         if (callMode) {
@@ -298,6 +319,7 @@ class AssistActivity : Activity() {
         heard.text = "“$text”"
         status.text = "SOCH ${G.raha(this).uppercase()} HUN\u2026"
         orb.mode = OrbView.Mode.THINKING
+        SoundFx.think(this)
         val app = applicationContext
         val t0 = System.currentTimeMillis()
         Thread {
@@ -334,8 +356,23 @@ class AssistActivity : Activity() {
             main.postDelayed({ close() }, 300)
             return
         }
-        orb.mode = OrbView.Mode.SPEAKING
+        // little reaction: smile + "ding" when a task worked, sad face when it didn't
+        val failed = looksFailed(res.reply)
+        if (failed) {
+            SoundFx.error(this); orb.react(false)
+        } else if (cmd.action != "answer") {
+            SoundFx.done(this); orb.react(true)
+        }
+        if (!failed) main.postDelayed({ if (!closing && Speaker.isSpeaking()) orb.mode = OrbView.Mode.SPEAKING }, 650)
+        else orb.mode = OrbView.Mode.SAD
+        if (cmd.action == "answer") orb.mode = OrbView.Mode.SPEAKING
+        interrupted = false
+        if (Prefs.getBool(this, "f_interrupt", true)) {
+            WakeWordService.instance?.startBargeIn { if (!closing && Speaker.isSpeaking()) interrupt() }
+        }
         Speaker.say(this, res.reply, res.speak) {
+            WakeWordService.instance?.stopBargeIn()
+            if (interrupted) return@say
             if (!closing) orb.mode = OrbView.Mode.IDLE
             // Conversation mode: keep listening for a follow-up without "Oye Rambo" again.
             val followUp = res.listenAgain || Prefs.conversation(this)

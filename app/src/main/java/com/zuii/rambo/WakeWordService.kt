@@ -239,11 +239,69 @@ class WakeWordService : Service() {
     private fun onWake() {
         if (paused) return
         pause()
+        SoundFx.wake(this)
         try {
             startActivity(Intent(this, AssistActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) {}
         // If Android silently blocked the popup, start listening again.
         main.postDelayed({ if (paused && !AssistActivity.alive) resume() }, 5000)
+    }
+
+    // ---------------------------------------------------------------- barge-in (interrupt Rambo by voice)
+    private var bargeRec: Recognizer? = null
+    private var bargeSpeech: SpeechService? = null
+    private var bargeHit: (() -> Unit)? = null
+
+    /**
+     * While Rambo is talking, listen (offline) for "stop" or "wait".
+     * Your phone's own speaker is filtered by a high confidence bar.
+     */
+    fun startBargeIn(onHit: () -> Unit) {
+        val m = model ?: return
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        stopBargeIn()
+        bargeHit = onHit
+        try {
+            val phrases = listOf("stop", "wait", "rambo", "hey rambo", "oh rambo", "stop rambo", "okay stop") + DECOYS + "[unk]"
+            val rec = Recognizer(m, 16000.0f, JSONArray(phrases.distinct()).toString())
+            try { rec.setWords(true) } catch (_: Exception) {}
+            bargeRec = rec
+            val sp = SpeechService(rec, 16000.0f)
+            bargeSpeech = sp
+            sp.startListening(object : RecognitionListener {
+                override fun onPartialResult(hypothesis: String?) {}
+                override fun onResult(hypothesis: String?) = checkBarge(hypothesis)
+                override fun onFinalResult(hypothesis: String?) = checkBarge(hypothesis)
+                override fun onError(exception: Exception?) {}
+                override fun onTimeout() {}
+            })
+        } catch (_: Exception) {
+            stopBargeIn()
+        }
+    }
+
+    private fun checkBarge(hypothesis: String?) {
+        val arr = try { JSONObject(hypothesis ?: "{}").optJSONArray("result") } catch (e: Exception) { null } ?: return
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val w = o.optString("word")
+            // only "stop" / "wait": Rambo's own voice says "Rambo" sometimes, so that word isn't used here
+            if ((w == "stop" || w == "wait") && o.optDouble("conf", 0.0) >= 0.88) {
+                val cb = bargeHit
+                stopBargeIn()
+                if (cb != null) main.post { cb() }
+                return
+            }
+        }
+    }
+
+    fun stopBargeIn() {
+        bargeHit = null
+        try { bargeSpeech?.stop() } catch (_: Exception) {}
+        try { bargeSpeech?.shutdown() } catch (_: Exception) {}
+        bargeSpeech = null
+        try { bargeRec?.close() } catch (_: Exception) {}
+        bargeRec = null
     }
 
     /** Release the mic so the command recognizer can use it. */
@@ -321,6 +379,7 @@ class WakeWordService : Service() {
     }
 
     override fun onDestroy() {
+        stopBargeIn()
         try { unregisterReceiver(battery) } catch (_: Exception) {}
         try { unregisterReceiver(calls) } catch (_: Exception) {}
         instance = null
