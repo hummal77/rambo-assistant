@@ -54,8 +54,13 @@ object Where {
         return lookup(c)
     }
 
+    /** Makes sure we have GPS coordinates saved (call from a background thread). */
+    fun ensureCoords(c: Context) {
+        if (Prefs.get(c, "lat").isBlank()) lookup(c)
+    }
+
     @Suppress("DEPRECATION")
-    private fun lookup(c: Context): String {
+    fun lookup(c: Context): String {
         val cached = Prefs.get(c, "where", "")
         if (c.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             return cached.ifBlank { "unknown (probably Pakistan)" }
@@ -76,6 +81,8 @@ object Where {
             val d = "$place (lat %.3f, lng %.3f)".format(Locale.US, loc.latitude, loc.longitude).trim()
             Prefs.put(c, "where", d)
             Prefs.put(c, "where_at", System.currentTimeMillis().toString())
+            Prefs.put(c, "lat", loc.latitude.toString())
+            Prefs.put(c, "lng", loc.longitude.toString())
             return d
         } catch (e: Exception) {
             return cached.ifBlank { "unknown (probably Pakistan)" }

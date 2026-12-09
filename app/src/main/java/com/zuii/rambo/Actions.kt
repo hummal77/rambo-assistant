@@ -52,7 +52,34 @@ object Actions {
                 "volume" -> Device.volume(a, cmd.s("state"), cmd.i("level", -1), reply)
                 "stop" -> {
                     Speaker.stop()
+                    PhoneCtl.stopRinging(a)
                     Result(reply.ifBlank { "Theek hai." })
+                }
+                "media" -> PhoneCtl.media(a, cmd.s("control"))
+                "screenshot" -> PhoneCtl.global(a, "screenshot")
+                "lock_phone" -> PhoneCtl.global(a, "lock")
+                "navigate" -> PhoneCtl.navigate(a, cmd.s("destination"))
+                "open_settings" -> PhoneCtl.openSettings(a, cmd.s("panel"))
+                "brightness" -> PhoneCtl.brightness(a, cmd.s("state"), cmd.i("level", -1), reply)
+                "find_phone" -> PhoneCtl.findPhone(a)
+                "missed_calls" -> PhoneCtl.missedCalls(a)
+                "read_messages" -> PhoneCtl.readMessages(a, cmd.s("contact"))
+                "reply_message" -> PhoneCtl.replyMessage(a, cmd.s("contact"), cmd.s("message"))
+                "remember" -> {
+                    Memory.remember(a, cmd.s("fact"))
+                    Result(reply.ifBlank { "Yaad kar liya." })
+                }
+                "forget" -> {
+                    val n = Memory.forget(a, cmd.s("fact"))
+                    Result(if (n > 0) reply.ifBlank { "Bhula diya." } else "Aisi koi baat yaad nahi thi.")
+                }
+                "add_todo" -> {
+                    Memory.addTodo(a, cmd.s("task"))
+                    Result(reply.ifBlank { "To-do list mein likh diya." })
+                }
+                "done_todo" -> {
+                    val t = Memory.doneTodo(a, cmd.s("task"))
+                    Result(if (t != null) reply.ifBlank { "\u2713 $t ho gaya." } else "Yeh kaam list mein nahi mila.")
                 }
                 else -> Result(reply.ifBlank { "Hmm, yeh samajh nahi aaya. Dobara bolo?" }, listenAgain = cmd.listenAgain)
             }

@@ -50,14 +50,18 @@ object Speaker {
      * otherwise (or if it fails / credits run out) the phone's own voice.
      * display = Roman Urdu text, natural = same text in Hindi/Urdu script (may be null).
      */
-    fun say(c: Context, display: String, natural: String?, onDone: (() -> Unit)? = null) {
+    fun say(c: Context, display: String, natural: String?, onDone: (() -> Unit)? = null) =
+        say(c, display, natural, false, onDone)
+
+    /** phoneOnly = true: always use the free phone voice (for frequent things, to save ElevenLabs credits). */
+    fun say(c: Context, display: String, natural: String?, phoneOnly: Boolean, onDone: (() -> Unit)? = null) {
         val app = c.applicationContext
         if (display.isBlank() && natural.isNullOrBlank()) {
             onDone?.let { main.post(it) }
             return
         }
         val phoneText = if (!natural.isNullOrBlank() && (lang == "hi" || lang == "ur") && looksLike(natural, lang)) natural else display
-        if (!Eleven.enabled(app)) {
+        if (phoneOnly || !Eleven.enabled(app)) {
             speak(phoneText, onDone)
             return
         }

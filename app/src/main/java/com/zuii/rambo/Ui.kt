@@ -198,6 +198,52 @@ object Ui {
         setOnClickListener { onClick() }
     }
 
+    /** Red/grey switch. */
+    fun switch(c: Context, checked: Boolean, onChange: (Boolean) -> Unit): android.widget.Switch =
+        android.widget.Switch(c).apply {
+            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+            thumbTintList = ColorStateList(states, intArrayOf(Color.WHITE, MUTED))
+            trackTintList = ColorStateList(states, intArrayOf(RED, SURFACE2))
+            isChecked = checked
+            setOnCheckedChangeListener { _, v -> onChange(v) }
+        }
+
+    /** Row with icon badge, title, subtitle and something on the right (switch, check, trash...). */
+    fun row(c: Context, iconRes: Int, title: String, sub: String?, right: View?, onClick: (() -> Unit)? = null): LinearLayout =
+        LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(c, 10), dp(c, 12), dp(c, 10), dp(c, 12))
+            if (onClick != null) {
+                background = pressable(c, rounded(c, Color.TRANSPARENT, 16), 16)
+                setOnClickListener { onClick() }
+            }
+            addView(iconBadge(c, iconRes))
+            val texts = LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(c, 14), 0, dp(c, 8), 0)
+            }
+            texts.addView(text(c, title, 15f, TEXT, BOLD))
+            if (!sub.isNullOrBlank()) texts.addView(text(c, sub, 12.5f, MUTED).apply { setPadding(0, dp(c, 2), 0, 0) })
+            addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (right != null) addView(right)
+        }
+
+    /** Small round icon button (trash, plus, ...). */
+    fun iconButton(c: Context, res: Int, tint: Int, bg: Int?, onClick: () -> Unit): FrameLayout = FrameLayout(c).apply {
+        background = pressable(c, GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(bg ?: Color.TRANSPARENT)
+        }, 100)
+        addView(icon(c, res, tint, 20), FrameLayout.LayoutParams(dp(c, 20), dp(c, 20), Gravity.CENTER))
+        layoutParams = LinearLayout.LayoutParams(dp(c, 40), dp(c, 40))
+        setOnClickListener { onClick() }
+    }
+
+    fun emptyText(c: Context, t: String) = text(c, t, 13.5f, DIM).apply {
+        setPadding(dp(c, 14), dp(c, 14), dp(c, 14), dp(c, 14))
+    }
+
     /** Small status pill like "● LIVE". */
     fun pill(c: Context): TextView = text(c, "", 11f, Color.WHITE, BOLD, 0.1f).apply {
         setPadding(dp(c, 12), dp(c, 6), dp(c, 12), dp(c, 6))

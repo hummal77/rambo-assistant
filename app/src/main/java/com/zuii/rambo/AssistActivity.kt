@@ -54,6 +54,9 @@ class AssistActivity : Activity() {
         }
         buildUi()
         WakeWordService.instance?.pause()
+        // Found the phone? Stop the "find my phone" ringing.
+        if (PhoneCtl.isRinging()) PhoneCtl.stopRinging(this)
+        Feeds.refreshAsync(this)
         start()
     }
 
@@ -229,7 +232,10 @@ class AssistActivity : Activity() {
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
+    private var lastHeard = ""
+
     private fun handle(text: String) {
+        lastHeard = text
         busy = true
         heard.text = "“$text”"
         status.text = "SOCH ${G.raha(this).uppercase()} HUN\u2026"
@@ -239,7 +245,7 @@ class AssistActivity : Activity() {
         Thread {
             // Short, simple commands (torch, timer, "YouTube kholo") run instantly without the internet.
             val words = text.trim().split(Regex("\\s+")).size
-            val quick = LocalParser.quickMusic(text) ?: if (words <= 5) LocalParser.parse(text) else null
+            val quick = LocalParser.quick(text) ?: if (words <= 5) LocalParser.parse(text) else null
             val cmd = quick ?: try {
                 Brain.think(app, text)
             } catch (e: Exception) {
@@ -254,6 +260,7 @@ class AssistActivity : Activity() {
     private fun finishCommand(cmd: Command, ms: Long) {
         if (isFinishing || isDestroyed) return
         val res = Actions.execute(this, cmd)
+        Memory.logChat(this, lastHeard, res.reply)
         status.text = ""
         timing.text = "\u26A1 %.1fs".format(ms / 1000.0)
         timing.visibility = View.VISIBLE
@@ -267,7 +274,9 @@ class AssistActivity : Activity() {
         orb.mode = OrbView.Mode.SPEAKING
         Speaker.say(this, res.reply, res.speak) {
             if (!closing) orb.mode = OrbView.Mode.IDLE
-            if (res.listenAgain && !res.launched && !closing) listen()
+            // Conversation mode: keep listening for a follow-up without "Oye Rambo" again.
+            val followUp = res.listenAgain || Prefs.conversation(this)
+            if (followUp && !res.launched && !closing) listen()
             else if (!res.launched) close()
         }
         if (res.launched) main.postDelayed({ close() }, 500)

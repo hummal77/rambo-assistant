@@ -72,6 +72,43 @@ object Reminders {
         save(c, out)
     }
 
+    data class Item(val id: Int, val at: Long, val text: String)
+
+    fun items(c: Context): List<Item> {
+        val list = load(c)
+        val now = System.currentTimeMillis()
+        return (0 until list.length()).mapNotNull { k ->
+            val o = list.optJSONObject(k) ?: return@mapNotNull null
+            Item(o.optInt("id"), o.optLong("at"), o.optString("text"))
+        }.filter { it.at > now }.sortedBy { it.at }
+    }
+
+    /** (time label, text) of reminders still to come. */
+    fun upcoming(c: Context): List<Pair<String, String>> {
+        val df = java.text.SimpleDateFormat("EEE h:mm a", java.util.Locale.US)
+        return items(c).map { df.format(java.util.Date(it.at)) to it.text }
+    }
+
+    fun cancel(c: Context, id: Int) {
+        val am = c.getSystemService(AlarmManager::class.java)
+        val pi = PendingIntent.getBroadcast(
+            c, id, Intent(c, ReminderReceiver::class.java),
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (pi != null) am.cancel(pi)
+        remove(c, id)
+    }
+
+    /** Shared helper: exact alarm if allowed, otherwise a close-enough one. */
+    fun setAt(c: Context, at: Long, pi: PendingIntent) {
+        val am = c.getSystemService(AlarmManager::class.java)
+        if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        } else {
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        }
+    }
+
     /** After a reboot, alarms are wiped by Android, so put them back. */
     fun rescheduleAll(c: Context) {
         val now = System.currentTimeMillis()
@@ -131,6 +168,8 @@ class ReminderReceiver : BroadcastReceiver() {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         Reminders.rescheduleAll(c)
+        Namaz.schedule(c)
+        DailyReceiver.scheduleNext(c, refreshSoon = true)
         if (Prefs.wakeEnabled(c)) {
             // Android doesn't allow the mic to start by itself after boot, so ask for one tap.
             val pi = PendingIntent.getActivity(

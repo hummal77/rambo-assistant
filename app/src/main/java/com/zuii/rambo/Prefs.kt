@@ -31,6 +31,17 @@ object Prefs {
     fun voiceEngine(c: Context) = get(c, "voice_engine", "eleven")
     fun elevenKey(c: Context) = get(c, "eleven_key").trim()
     fun elevenVoice(c: Context) = get(c, "eleven_voice")
+
+    // ---- v2 features (all on by default except the morning briefing)
+    fun city(c: Context) = get(c, "city").trim()
+    fun groqKey(c: Context) = get(c, "groq_key").trim()
+    fun conversation(c: Context) = getBool(c, "f_conv", true)
+    fun announce(c: Context) = getBool(c, "f_announce", true)
+    fun namazOn(c: Context) = getBool(c, "f_namaz", true)
+    fun namazBefore(c: Context) = (get(c, "namaz_before", "10").toIntOrNull() ?: 10).coerceIn(0, 60)
+    fun briefOn(c: Context) = getBool(c, "f_brief", false)
+    fun briefHour(c: Context) = (get(c, "brief_hour", "8").toIntOrNull() ?: 8).coerceIn(4, 12)
+    fun batteryAlerts(c: Context) = getBool(c, "f_battery", true)
 }
 
 /** Urdu verbs change with gender: "kar raha hun" (boy) vs "kar rahi hun" (girl). */

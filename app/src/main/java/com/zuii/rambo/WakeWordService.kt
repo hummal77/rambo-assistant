@@ -5,12 +5,15 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.content.res.AssetManager
 import android.graphics.drawable.Icon
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -73,6 +76,7 @@ class WakeWordService : Service() {
             return
         }
         instance = this
+        try { registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) } catch (_: Exception) {}
         updateNotif("Loading voice model (first time takes a few seconds)...")
         Thread {
             try {
@@ -200,7 +204,42 @@ class WakeWordService : Service() {
         main.postDelayed(resumeLoop, 400)
     }
 
+    // Battery alerts: "battery 15% reh gayi hai" / "full charge ho gaya"
+    private var warnedLow = false
+    private var warnedFull = false
+    private var firstBattery = true
+    private val battery = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (!Prefs.batteryAlerts(c)) return
+            val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+            if (level < 0 || scale <= 0) return
+            val pct = level * 100 / scale
+            val st = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            val charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL
+            val name = Prefs.userName(c)
+            if (firstBattery) {
+                // the first event is just the current state: don't announce it
+                firstBattery = false
+                warnedLow = pct <= 15
+                warnedFull = pct >= 100
+                return
+            }
+            if (!charging && pct <= 15 && !warnedLow) {
+                warnedLow = true
+                Speaker.say(c, "$name, battery $pct percent reh gayi hai. Charger laga lo.", null)
+            }
+            if (charging) warnedLow = false
+            if (charging && pct >= 100 && !warnedFull) {
+                warnedFull = true
+                Speaker.say(c, "$name, phone full charge ho gaya hai.", null)
+            }
+            if (!charging) warnedFull = false
+        }
+    }
+
     override fun onDestroy() {
+        try { unregisterReceiver(battery) } catch (_: Exception) {}
         instance = null
         main.removeCallbacksAndMessages(null)
         stopListening()

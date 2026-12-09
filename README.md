@@ -14,6 +14,23 @@ A personal voice assistant for Android. Say **"Oye Rambo"**, wait for the beep, 
 | "Torch on karo", "Volume full karo" | Phone controls |
 | "Germany yahan se kitni door hai?" | Answers questions (Gemini AI, free) |
 
+### New in v2.0
+| Say | Rambo does |
+|---|---|
+| "Agla gaana" / "Gaana ruko" | Controls Spotify / YouTube music |
+| "Screenshot lo" / "Phone lock karo" | Screenshot or lock (needs the helper switch) |
+| "Lahore ka raasta dikhao" | Starts Google Maps navigation |
+| "Wifi / Bluetooth kholo", "Brightness full karo" | Settings panels and brightness |
+| "Rambo kahan ho?" | Phone rings loudly for 20 seconds |
+| "Mere messages sunao", "Usay bolo 10 minute mein aa raha hun" | Reads new WhatsApp/SMS and replies by voice |
+| "Kis ki missed call aayi thi?" | Missed calls from the last 24 hours |
+| "Asr kab hai?" | Namaz times (Hanafi) + reminders before each namaz |
+| "Kal barish hogi?", "Dollar rate?", "Taaza khabrein" | Live weather, USD to PKR, Dawn / BBC Urdu headlines |
+| "Yaad rakho chabi drawer mein hai", "To-do mein likho..." | Rambo's memory and your to-do list (Brain tab) |
+| "Aaj ka din kaisa hai?" | Morning briefing |
+
+Plus: conversation mode, message announcements, battery alerts, Groq backup brain, a home-screen widget and a Quick Settings tile.
+
 **Cost: Rs 0.** The wake word runs offline on the phone (Vosk), speech uses Android's built-in recognizer, and the brain is Google's free Gemini API tier.
 
 ---

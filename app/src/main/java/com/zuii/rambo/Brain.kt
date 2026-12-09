@@ -34,36 +34,57 @@ object Brain {
 
     fun think(c: Context, text: String): Command {
         val key = Prefs.apiKey(c)
-        if (key.isBlank()) {
+        val groq = Prefs.groqKey(c)
+        if (key.isBlank() && groq.isBlank()) {
             return LocalParser.parse(text)
                 ?: Command.say("Pehle Rambo app ki settings mein Gemini API key daal do, phir main sab kuch kar ${G.sakta(c)} hun.")
         }
-        val system = systemPrompt(c)
-        // The model that worked last time goes first, so we don't waste time on models that fail.
-        val models = listOf(Prefs.get(c, "working_model"), Prefs.model(c), "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash")
-            .filter { it.isNotBlank() }.distinct()
+        val system = systemPrompt(c, text)
         var lastErr = ""
-        for (m in models) {
-            try {
-                val raw = callGemini(key, m, system, text)
-                val obj = extractJson(raw)
-                remember(text, obj.toString())
-                if (Prefs.get(c, "working_model") != m) Prefs.put(c, "working_model", m)
-                return Command(obj)
-            } catch (e: HttpError) {
-                val b = e.body
-                if (b.contains("API_KEY_INVALID") || b.contains("API key not valid") || e.code == 401) {
-                    return Command.say("Gemini API key galat lag rahi hai. Rambo app mein key check karo.")
+        if (key.isNotBlank()) {
+            // The model that worked last time goes first, so we don't waste time on models that fail.
+            val models = listOf(Prefs.get(c, "working_model"), Prefs.model(c), "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash")
+                .filter { it.isNotBlank() }.distinct()
+            for (m in models) {
+                try {
+                    val raw = callGemini(key, m, system, text)
+                    val obj = extractJson(raw)
+                    remember(text, obj.toString())
+                    if (Prefs.get(c, "working_model") != m) Prefs.put(c, "working_model", m)
+                    return Command(obj)
+                } catch (e: HttpError) {
+                    val b = e.body
+                    if (b.contains("API_KEY_INVALID") || b.contains("API key not valid") || e.code == 401) {
+                        lastErr = "Gemini key galat"
+                        break
+                    }
+                    lastErr = "HTTP ${e.code}"
+                    if (Prefs.get(c, "working_model") == m) Prefs.put(c, "working_model", "")
+                    // 404 = model name not available, 429 = free limit hit, 5xx = busy -> try next model
+                } catch (e: IOException) {
+                    lastErr = "internet"
+                    break
+                } catch (e: Exception) {
+                    lastErr = e.message ?: e.javaClass.simpleName
                 }
-                lastErr = "HTTP ${e.code}"
-                if (Prefs.get(c, "working_model") == m) Prefs.put(c, "working_model", "")
-                // 404 = model name not available, 429 = free limit hit, 5xx = busy -> try next model
-            } catch (e: IOException) {
-                return LocalParser.parse(text)
-                    ?: Command.say("Internet nahi chal raha. Simple kaam jaise alarm, torch, app kholna main phir bhi kar ${G.sakta(c)} hun.")
-            } catch (e: Exception) {
-                lastErr = e.message ?: e.javaClass.simpleName
             }
+        }
+        // Backup brain: Groq (free), if a key is set
+        if (groq.isNotBlank() && lastErr != "internet") {
+            try {
+                val obj = extractJson(Groq.call(c, groq, system, history.toList(), text))
+                remember(text, obj.toString())
+                return Command(obj)
+            } catch (e: Exception) {
+                lastErr += " / Groq: " + (if (e is HttpError) "HTTP ${e.code}" else (e.message ?: "error"))
+            }
+        }
+        if (lastErr == "internet") {
+            return LocalParser.parse(text)
+                ?: Command.say("Internet nahi chal raha. Simple kaam jaise alarm, torch, app kholna main phir bhi kar ${G.sakta(c)} hun.")
+        }
+        if (lastErr == "Gemini key galat") {
+            return Command.say("Gemini API key galat lag rahi hai. Rambo app mein key check karo.")
         }
         return LocalParser.parse(text)
             ?: Command.say("Abhi dimagh connect nahi ho raha ($lastErr). Thori der baad try karo.")
@@ -74,7 +95,7 @@ object Brain {
         while (history.size > 4) history.removeFirst()
     }
 
-    private fun systemPrompt(c: Context): String {
+    private fun systemPrompt(c: Context, userText: String): String {
         val name = Prefs.userName(c)
         val now = SimpleDateFormat("EEEE, yyyy-MM-dd HH:mm", Locale.US).format(Date())
         val tz = TimeZone.getDefault().id
@@ -109,6 +130,19 @@ Actions:
 - "flashlight": "state" = "on" or "off".
 - "volume": "state" = "up", "down", "max", "mute" or "set" (with "level" 0-100).
 - "stop": he says stop / cancel / bas / kuch nahi / chup.
+- "media": "control" = "next", "previous", "pause" or "play" (agla gaana, pichla, ruko, dobara chalao).
+- "screenshot": take a screenshot.   - "lock_phone": lock the phone.
+- "navigate": "destination" = place in English letters (e.g. "Lahore", "Emporium Mall Lahore", "nearest petrol pump").
+- "open_settings": "panel" = wifi, bluetooth, internet, hotspot, location, display, sound, battery, airplane or storage.
+- "brightness": "state" = "up", "down", "max", "min", "auto" or "set" (with "level" 0-100).
+- "find_phone": "Rambo kahan ho", "mera phone dhoondo" (phone rings loudly).
+- "missed_calls": who called / missed calls.
+- "read_messages": read new messages; optional "contact" to only read one person's messages.
+- "reply_message": "contact" (empty = the last person who messaged), "message" = the reply text from his point of view.
+- "remember": "fact" = the thing to remember, written as a clear short note in his words (e.g. "Bike ki chabi drawer mein hai").
+- "forget": "fact" = words of the note to delete.
+- "add_todo": "task".   - "done_todo": "task" (mark it done).
+- For a morning briefing / "aaj ka din kaisa hai": use "answer" and cover weather, next namaz, open tasks and reminders from the info below.
 - "answer": questions, facts, maths, distances, jokes, advice, chit-chat, anything else. Put the full answer in "reply".
 
 "reply" is what Rambo says out loud in a calm, warm, friendly tone (no exclamation marks, no shouting, no ALL CAPS): short and natural (1-2 short sentences for actions, up to 4 for answers), in Roman Urdu mixed with simple English, Latin letters ONLY (no Urdu/Hindi script, no emojis, no markdown, no lists). Sometimes call him "$name". Write numbers as digits.
@@ -120,6 +154,8 @@ Set "listen_again": true ONLY if you asked him a question and need his answer (e
 Current local time: $now ($tz)
 His location: $where
 Phone battery: ${if (battery >= 0) "$battery%" else "unknown"}
+${Feeds.contextFor(c, userText)}${Memory.contextFor(c)}
+If something he asks is in the info above (weather, namaz, dollar, news, his notes, tasks), answer from it. Never invent live numbers you don't have.
 """.trim()
     }
 
@@ -192,6 +228,22 @@ object LocalParser {
         "wala", "wali", "koi", "spotify", "pe", "par", "on", "mujhe", "zara", "please", "plz", "karo", "kar", "ek",
         "acha", "achha", "sa", "mera", "meri", "hai", "the", "a", "me", "mein", "per", "youtube"
     )
+
+    /** Instant phone commands without the internet: next/pause song, "kahan ho". */
+    fun quick(text: String): Command? {
+        val t = text.lowercase()
+        val music = Regex("\\b(song|gana|gaana|gaane|music|track)\\b").containsMatchIn(t)
+        fun media(ctrl: String) = Command(JSONObject().put("action", "media").put("control", ctrl).put("reply", ""))
+        if (Regex("\\b(next|agla|agle)\\b").containsMatchIn(t) && (music || t.split(" ").size <= 3)) return media("next")
+        if (Regex("\\b(previous|pichla|pichle|peechay)\\b").containsMatchIn(t) && (music || t.split(" ").size <= 3)) return media("previous")
+        if (Regex("\\b(pause)\\b").containsMatchIn(t) || (music && Regex("\\b(ruko|roko|rok|band|stop)\\b").containsMatchIn(t))) return media("pause")
+        if (Regex("\\b(resume)\\b").containsMatchIn(t)) return media("play")
+        val bare = t.trim().trimEnd('?', '.', '!')
+        if (Regex("\\b(kahan|kidhar) (ho|hai|hain)\\b").containsMatchIn(t) &&
+            (t.contains("rambo") || t.contains("phone") || bare in setOf("kahan ho", "kidhar ho", "kahan ho tum", "tum kahan ho")))
+            return Command(JSONObject().put("action", "find_phone").put("reply", ""))
+        return quickMusic(text)
+    }
 
     /** "Atif Aslam ka Tajdar e Haram chalao" -> play instantly, no AI round-trip. */
     fun quickMusic(text: String): Command? {
