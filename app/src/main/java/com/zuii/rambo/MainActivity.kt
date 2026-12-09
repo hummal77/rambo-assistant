@@ -664,6 +664,11 @@ class MainActivity : Activity() {
                 Prefs.putBool(this, key, it); after?.invoke()
             }))
         }
+        card.addView(Ui.row(this, R.drawable.ic_mic, "Wake word sensitivity",
+            "Strict = fewer false starts (say \u201COye Rambo\u201D clearly). While videos/music play it\u2019s always strict.", null))
+        card.addView(Ui.segmented(this, listOf("strict" to "Strict", "normal" to "Normal", "sensitive" to "Sensitive"),
+            Prefs.wakeSens(this)) { Prefs.put(this, "wake_sens", it) },
+            Ui.lp().apply { marginStart = dp(64); marginEnd = dp(10); bottomMargin = dp(8) })
         toggle(R.drawable.ic_wave, "Conversation mode", "After a reply, keep listening for your next sentence",
             "f_conv", Prefs.conversation(this))
         toggle(R.drawable.ic_chat, "Announce new messages", "“Billa ka WhatsApp: kahan ho?”",

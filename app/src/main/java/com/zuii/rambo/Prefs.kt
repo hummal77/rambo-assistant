@@ -42,6 +42,8 @@ object Prefs {
     fun briefOn(c: Context) = getBool(c, "f_brief", false)
     fun briefHour(c: Context) = (get(c, "brief_hour", "8").toIntOrNull() ?: 8).coerceIn(4, 12)
     fun batteryAlerts(c: Context) = getBool(c, "f_battery", true)
+    /** Wake word sensitivity: "strict", "normal" or "sensitive". */
+    fun wakeSens(c: Context) = get(c, "wake_sens", "normal")
 }
 
 /** Urdu verbs change with gender: "kar raha hun" (boy) vs "kar rahi hun" (girl). */

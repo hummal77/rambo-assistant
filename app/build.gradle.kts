@@ -11,8 +11,8 @@ android {
         applicationId = "com.zuii.rambo"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "2.0"
+        versionCode = 9
+        versionName = "2.1"
         ndk {
             // Phones only (keeps the APK smaller)
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

@@ -38,9 +38,13 @@ class WakeWordService : Service() {
         const val ACTION_STOP = "com.zuii.rambo.STOP"
         private const val NOTIF_ID = 1
 
-        // Words the offline model may hear when you say "Oye Rambo"
-        private val GRAMMAR = listOf("oh rambo", "hey rambo", "rambo", "ram bo", "rainbow", "rambo rambo", "[unk]")
-        private val KEYWORDS = listOf("rambo", "ram bo", "rainbow")
+        // "Decoy" words: random talk / videos get matched to these instead of being forced onto "rambo".
+        private val DECOYS = listOf(
+            "hello", "hi", "okay", "yes", "no", "yeah", "the", "a", "and", "to", "is", "it", "you", "i", "me", "my",
+            "what", "this", "that", "one", "two", "go", "come", "man", "baby", "love", "right", "now", "time", "good",
+            "oh", "hey", "ram", "bomb", "rumble", "ramble", "robot", "random", "mumbo", "jumbo", "combo", "limbo",
+            "bumble", "number", "remember", "bro", "run", "rome", "mobile", "problem", "mama", "papa", "camera", "drama"
+        )
 
         fun start(c: Context) {
             c.startForegroundService(Intent(c, WakeWordService::class.java))
@@ -82,6 +86,11 @@ class WakeWordService : Service() {
             try {
                 val dir = ModelInstaller.ensure(this)
                 model = Model(dir.absolutePath)
+                // Is "rambo" in this small offline model's dictionary? If not, listen for "rainbow"/"ram bo" instead.
+                hasRambo = try {
+                    val words = File(dir, "graph/words.txt")
+                    if (words.exists()) words.useLines { lines -> lines.any { it.startsWith("rambo ") } } else true
+                } catch (e: Exception) { true }
                 main.post {
                     updateNotif("Say \"Oye Rambo\"")
                     if (!paused) startListening()
@@ -144,7 +153,10 @@ class WakeWordService : Service() {
         }
         stopListening()
         try {
-            val rec = Recognizer(m, 16000.0f, JSONArray(GRAMMAR).toString())
+            val phrases = (if (hasRambo) listOf("hey rambo", "oh rambo", "rambo", "rainbow")
+            else listOf("hey ram bo", "oh ram bo", "ram bo", "hey rainbow", "oh rainbow", "rainbow")) + DECOYS + "[unk]"
+            val rec = Recognizer(m, 16000.0f, JSONArray(phrases.distinct()).toString())
+            try { rec.setWords(true) } catch (_: Exception) {}
             recognizer = rec
             val s = SpeechService(rec, 16000.0f)
             speech = s
@@ -175,9 +187,52 @@ class WakeWordService : Service() {
         }
     }
 
+    @Volatile private var hasRambo = true
+
+    /**
+     * Only wake up when the model is really sure it heard "Rambo".
+     * Confidence needed depends on the sensitivity setting, and is stricter while
+     * music / Instagram / YouTube is playing (their sound also reaches the mic).
+     */
     private fun checkHeard(hypothesis: String?) {
-        val text = try { JSONObject(hypothesis ?: "{}").optString("text", "") } catch (e: Exception) { "" }
-        if (text.isNotBlank() && KEYWORDS.any { text.contains(it) }) onWake()
+        val json = try { JSONObject(hypothesis ?: "{}") } catch (e: Exception) { return }
+        val arr = json.optJSONArray("result") ?: run {
+            // no per-word info (older engine): fall back to plain text, strict words only
+            val t = json.optString("text", "")
+            if (t.split(" ").contains(if (hasRambo) "rambo" else "rainbow") && Prefs.wakeSens(this) == "sensitive") onWake()
+            return
+        }
+        val words = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+            .map { it.optString("word") to it.optDouble("conf", 0.0) }
+        if (words.isEmpty()) return
+
+        val sens = Prefs.wakeSens(this)
+        var need = when (sens) { "strict" -> 0.93; "sensitive" -> 0.70; else -> 0.85 }
+        var needPrefix = sens == "strict"
+        val am = getSystemService(android.media.AudioManager::class.java)
+        if (am.isMusicActive) {
+            need = maxOf(need, 0.95)
+            needPrefix = true          // while media plays you must say "Oye/Hey Rambo", not just "Rambo"
+        }
+        for (i in words.indices) {
+            val (w, conf) = words[i]
+            val prev = if (i > 0) words[i - 1] else null
+            val hit = if (hasRambo) {
+                w == "rambo" && conf >= need
+            } else {
+                (w == "rainbow" && conf >= need) ||
+                    (w == "bo" && conf >= need && prev != null && prev.first == "ram" && prev.second >= need)
+            }
+            if (!hit) continue
+            // the word just before the name ("ram bo" counts as one name)
+            val startIdx = if (w == "bo") i - 1 else i
+            val before = if (startIdx > 0) words[startIdx - 1] else null
+            val prefixOk = !needPrefix ||
+                (before != null && (before.first == "hey" || before.first == "oh") && before.second >= 0.6)
+            if (prefixOk) {
+                onWake(); return
+            }
+        }
     }
 
     private fun onWake() {
