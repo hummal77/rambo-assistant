@@ -60,9 +60,9 @@ object Avatar {
             eyeDist = minOf(src.width, src.height) * 0.16f
         }
 
-        // --- square crop around the face (a bit of hair and chin included)
-        val half = (eyeDist * 2.1f).coerceAtMost(minOf(src.width, src.height) / 2f)
-        val centerY = mid.y + eyeDist * 0.45f
+        // --- tight square crop: the face fills the circle (forehead to chin)
+        val half = (eyeDist * 1.5f).coerceAtMost(minOf(src.width, src.height) / 2f)
+        val centerY = mid.y + eyeDist * 0.5f
         var left = (mid.x - half).toInt()
         var top = (centerY - half).toInt()
         val side = (half * 2).toInt()

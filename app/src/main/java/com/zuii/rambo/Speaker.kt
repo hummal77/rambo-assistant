@@ -2,7 +2,10 @@ package com.zuii.rambo
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.audiofx.Visualizer
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -36,6 +39,50 @@ object Speaker {
     fun isReady() = ready
 
     @Volatile private var realBusy = false
+
+    // ---- live loudness of Rambo's own voice (0..1), used to move the avatar's mouth in sync
+    @Volatile var level = 0f
+        private set
+    @Volatile var levelLive = false
+        private set
+    private var viz: Visualizer? = null
+
+    private fun watch(sessionId: Int) {
+        unwatch()
+        if (sessionId == 0) return
+        try {
+            val v = Visualizer(sessionId)
+            v.captureSize = Visualizer.getCaptureSizeRange()[0].coerceAtLeast(128)
+            v.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                override fun onWaveFormDataCapture(vis: Visualizer?, wave: ByteArray?, rate: Int) {
+                    val w = wave ?: return
+                    var sum = 0.0
+                    for (b in w) {
+                        val x = ((b.toInt() and 0xFF) - 128) / 128.0
+                        sum += x * x
+                    }
+                    val rms = kotlin.math.sqrt(sum / w.size).toFloat()
+                    val target = (rms * 3.2f).coerceIn(0f, 1f)
+                    // fast open, slightly slower close: looks like real speech
+                    level += (target - level) * (if (target > level) 0.75f else 0.35f)
+                }
+                override fun onFftDataCapture(vis: Visualizer?, fft: ByteArray?, rate: Int) {}
+            }, Visualizer.getMaxCaptureRate(), true, false)
+            v.enabled = true
+            viz = v
+            levelLive = true
+        } catch (e: Exception) {
+            levelLive = false
+        }
+    }
+
+    private fun unwatch() {
+        try { viz?.enabled = false } catch (_: Exception) {}
+        try { viz?.release() } catch (_: Exception) {}
+        viz = null
+        levelLive = false
+        level = 0f
+    }
     /** Why the last ElevenLabs attempt failed ("" = it worked). Shown on Test voice. */
     @Volatile var lastRealError = ""
     @Volatile var lastRealOk = false
@@ -101,6 +148,7 @@ object Speaker {
                     // process and often isn't allowed to open files inside the app's private folder.
                     java.io.FileInputStream(file).use { fis -> mp.setDataSource(fis.fd) }
                     mp.setOnCompletionListener {
+                        unwatch()
                         it.release(); if (player === it) player = null
                         file.delete(); realBusy = false
                         onDone?.invoke()
@@ -113,6 +161,7 @@ object Speaker {
                         true
                     }
                     mp.prepare()
+                    watch(mp.audioSessionId)
                     mp.start()
                     lastRealError = ""
                     lastRealOk = true
@@ -214,6 +263,7 @@ object Speaker {
 
     private fun fire(id: String?) {
         if (id == null) return
+        main.post { if (!isSpeaking()) unwatch() }
         val cb = callbacks.remove(id) ?: return
         main.post(cb)
     }
@@ -231,13 +281,23 @@ object Speaker {
         val id = UUID.randomUUID().toString()
         if (onDone != null) callbacks[id] = onDone
         val clean = text.replace(Regex("[*#_`]"), "")
-        val res = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, id)
+        val params = Bundle()
+        try {
+            val am = app?.getSystemService(AudioManager::class.java)
+            val sid = am?.generateAudioSessionId() ?: 0
+            if (sid > 0) {
+                params.putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, sid)
+                watch(sid)
+            }
+        } catch (_: Exception) {}
+        val res = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, params, id)
         if (res != TextToSpeech.SUCCESS) fire(id)
     }
 
     fun isSpeaking(): Boolean = realBusy || try { tts?.isSpeaking == true } catch (e: Exception) { false }
 
     fun stop() {
+        unwatch()
         sayToken = 0L
         realBusy = false
         try { player?.stop() } catch (_: Exception) {}

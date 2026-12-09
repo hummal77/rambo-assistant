@@ -105,7 +105,7 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
         val cx = width / 2f
         val cy = height / 2f
         val maxR = min(width, height) / 2f
-        val base = maxR * 0.52f
+        val base = maxR * (if (photo != null) 0.66f else 0.52f)
 
         val breathe = when (mode) {
             Mode.IDLE, Mode.HAPPY, Mode.SAD -> 0.03f * sin(t * 2.2f)
@@ -172,7 +172,18 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
         return if (b < 0.5f) b * 2f else (1f - b) * 2f
     }
 
+    private var mouth = 0f   // smoothed mouth opening 0..1
+
+    /** How open the mouth should be right now: real voice loudness if we can measure it, else a talk-like wave. */
+    private fun mouthTarget(speaking: Boolean): Float {
+        if (!speaking) return 0f
+        return if (Speaker.levelLive) Speaker.level
+        else (abs(sin(t * 11f)) * 0.6f + abs(sin(t * 7.3f + 1f)) * 0.4f) * (0.55f + 0.45f * abs(sin(t * 1.7f)))
+    }
+
     private fun drawPhoto(canvas: Canvas, a: AvatarData, cx: Float, cy: Float, r0: Float) {
+        // the Home core also talks whenever Rambo is speaking (Test voice, chat voice)
+        val speaking = mode == Mode.SPEAKING || ((mode == Mode.IDLE || mode == Mode.HAPPY) && Speaker.isSpeaking())
         // a little bounce when happy, droop when sad
         val r = when (mode) {
             Mode.HAPPY -> r0 * (1.04f + 0.03f * sin(t * 18f))
@@ -181,26 +192,31 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
         val sway = when (mode) {
             Mode.THINKING -> 5f + 1.2f * sin(t * 1.4f)            // head tilt: "hmm"
             Mode.SAD -> -4f
-            Mode.SPEAKING -> 1.3f * sin(t * 5.5f)                 // small nods while talking
+            Mode.SPEAKING -> 1.3f * sin(t * 5.5f) + mouth * 1.2f  // small nods while talking
             Mode.LISTENING -> 0.6f * sin(t * 2f)
             else -> 1.6f * sin(t * 0.8f)
         }
         val blink = if (a.warp) blinkAmount() else 0f
-        val talk = if (mode == Mode.SPEAKING) (abs(sin(t * 11f)) * 0.6f + abs(sin(t * 7.3f + 1f)) * 0.4f) else 0f
-        val jaw = talk * a.eyeD * 0.32f      // how far the chin moves (0..1 space)
+        mouth += (mouthTarget(speaking) - mouth) * 0.45f
+        val open = mouth.coerceIn(0f, 1f)
+        val jaw = open * a.eyeD * 0.42f          // how far the chin drops (0..1 space)
+        val lift = open * a.eyeD * 0.07f         // upper lip lifts a little
         val left = cx - r
         val top = cy - r
         val size = r * 2
 
-        // mesh: every point of the photo -> screen, with eyes squeezed for blinks and the jaw pulled for talking
+        // mesh: every point of the photo -> screen. Eyes squeeze for blinks; lower face drops for talking.
         var k = 0
         val sx = a.eyeD * 0.42f
         val sy = a.eyeD * 0.26f
+        val lipLine = a.my - a.eyeD * 0.02f
+        val mouthHalfW = a.eyeD * 0.95f
         for (j in 0..MESH) {
             for (i in 0..MESH) {
                 val u = i.toFloat() / MESH
                 val v = j.toFloat() / MESH
                 var dy = 0f
+                var dx = 0f
                 if (a.warp) {
                     if (blink > 0f) {
                         for ((ex, ey) in listOf(a.lx to a.ly, a.rx to a.ry)) {
@@ -208,14 +224,24 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
                             dy += (ey - v) * 0.9f * blink * f
                         }
                     }
-                    if (jaw > 0f && v > a.my - a.eyeD * 0.08f) {
-                        val hx = (u - a.mx) / (a.eyeD * 0.95f)
-                        val below = (v - (a.my - a.eyeD * 0.08f)) / (a.eyeD * 1.1f)
-                        val f = exp(-hx * hx) * exp(-maxOf(0f, below - 0.6f) * maxOf(0f, below - 0.6f) * 4f)
-                        dy += jaw * f * minOf(1f, below * 3f)
+                    if (open > 0.01f) {
+                        val hx = (u - a.mx) / mouthHalfW
+                        val side = exp(-hx * hx * 1.6f)
+                        if (v >= lipLine) {
+                            // lower lip, chin and jaw move down together, fading out towards the neck
+                            val below = (v - lipLine) / (a.eyeD * 1.2f)
+                            val fade = if (below < 0.9f) 1f else exp(-(below - 0.9f) * (below - 0.9f) * 6f)
+                            dy += jaw * side * fade * minOf(1f, below * 6f + 0.35f)
+                            // corners of the mouth pull in slightly when it opens (an "o")
+                            dx += -(u - a.mx) * open * 0.06f * side * exp(-below * below * 8f)
+                        } else {
+                            // upper lip rises a bit
+                            val above = (lipLine - v) / (a.eyeD * 0.35f)
+                            dy -= lift * side * exp(-above * above)
+                        }
                     }
                 }
-                verts[k++] = left + u * size
+                verts[k++] = left + (u + dx) * size
                 verts[k++] = top + (v + dy) * size
             }
         }
@@ -226,14 +252,24 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
         canvas.clipPath(clip)
         canvas.rotate(sway, cx, cy + r * 0.6f)
         canvas.drawBitmapMesh(a.bmp, MESH, MESH, verts, 0, null, 0, photoPaint)
-        // dark mouth opening while talking
-        if (a.warp && talk > 0.15f) {
-            shade.color = Color.argb((110 * talk).toInt(), 20, 0, 0)
-            val mw = a.eyeD * size * 0.42f
-            val mh = jaw * size * 0.9f
+        // the open mouth: dark inside, soft edges, a hint of teeth at the top
+        if (a.warp && open > 0.06f) {
+            val mw = mouthHalfW * size * (0.62f - open * 0.08f)
+            val mh = (jaw + lift) * size * 0.95f
             val mx = left + a.mx * size
-            val my = top + (a.my + a.eyeD * 0.02f) * size
-            canvas.drawOval(RectF(mx - mw / 2, my - mh / 2, mx + mw / 2, my + mh / 2 + jaw * size * 0.3f), shade)
+            val my = top + lipLine * size + (jaw * size) * 0.42f - lift * size * 0.3f
+            shade.shader = RadialGradient(mx, my, maxOf(mw, mh) / 2f,
+                intArrayOf(Color.argb((235 * minOf(1f, open * 1.6f)).toInt(), 25, 4, 8), Color.argb((150 * open).toInt(), 60, 10, 18), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.7f, 1f), Shader.TileMode.CLAMP)
+            canvas.save()
+            canvas.scale(1f, mh / maxOf(mw, 1f), mx, my)
+            canvas.drawCircle(mx, my, mw / 2f, shade)
+            canvas.restore()
+            shade.shader = null
+            if (open > 0.45f) {
+                shade.color = Color.argb((70 * (open - 0.45f) / 0.55f).toInt(), 255, 250, 245)
+                canvas.drawOval(RectF(mx - mw * 0.32f, my - mh * 0.46f, mx + mw * 0.32f, my - mh * 0.22f), shade)
+            }
         }
         canvas.restore()
 
@@ -337,7 +373,7 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
                 // mouth
                 when (mode) {
                     Mode.SPEAKING -> {
-                        val talk = (abs(sin(t * 11f)) * 0.6f + abs(sin(t * 7.3f + 1f)) * 0.4f)
+                        val talk = mouthTarget(true)
                         val mh = r * (0.04f + 0.16f * talk)
                         val mw = r * 0.34f
                         canvas.drawRoundRect(RectF(cx - mw / 2, cy + r * 0.36f - mh / 2, cx + mw / 2, cy + r * 0.36f + mh / 2), mh / 2, mh / 2, eye)
