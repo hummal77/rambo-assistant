@@ -92,10 +92,18 @@ object Eleven {
     }
 
     private fun request(c: Context, key: String, voice: String, model: String, text: String, hindi: Boolean): File {
+        // Calm, steady delivery: "!" makes ElevenLabs voices shout, and low stability makes them over-act.
+        val calm = text.replace("!", ".").replace("\u0964\u0964", "\u0964").trim()
         val body = JSONObject()
-            .put("text", text)
+            .put("text", calm)
             .put("model_id", model)
-            .put("voice_settings", JSONObject().put("stability", 0.45).put("similarity_boost", 0.8))
+            .put(
+                "voice_settings", JSONObject()
+                    .put("stability", 0.72)
+                    .put("similarity_boost", 0.75)
+                    .put("style", 0.0)
+                    .put("use_speaker_boost", true)
+            )
         if (hindi && model != "eleven_multilingual_v2") body.put("language_code", "hi")
 
         val conn = URL("$BASE/text-to-speech/$voice?output_format=mp3_44100_128").openConnection() as HttpURLConnection

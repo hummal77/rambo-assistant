@@ -535,11 +535,11 @@ class MainActivity : Activity() {
         save()
         val name = Prefs.userName(this)
         val girl = Prefs.isGirl(this)
-        val roman = "Assalam o Alaikum $name! Main Rambo hun. Batao, aaj main aap ki kya madad kar ${G.sakta(this)} hun?"
-        val hindi = if (girl) "अस्सलाम ओ अलैकुम $name! मैं रैम्बो हूँ। बताइए, आज मैं आपकी क्या मदद कर सकती हूँ?"
-        else "अस्सलाम ओ अलैकुम $name! मैं रैम्बो हूँ। बताइए, आज मैं आपकी क्या मदद कर सकता हूँ?"
-        val urdu = if (girl) "السلام علیکم $name! میں ریمبو ہوں۔ بتائیے، آج میں آپ کی کیا مدد کر سکتی ہوں؟"
-        else "السلام علیکم $name! میں ریمبو ہوں۔ بتائیے، آج میں آپ کی کیا مدد کر سکتا ہوں؟"
+        val roman = "Assalam o Alaikum $name. Main Rambo hun. Batao, aaj main aap ki kya madad kar ${G.sakta(this)} hun?"
+        val hindi = if (girl) "अस्सलाम ओ अलैकुम $name, मैं रैम्बो हूँ। बताइए, आज मैं आपकी क्या मदद कर सकती हूँ?"
+        else "अस्सलाम ओ अलैकुम $name, मैं रैम्बो हूँ। बताइए, आज मैं आपकी क्या मदद कर सकता हूँ?"
+        val urdu = if (girl) "السلام علیکم $name، میں ریمبو ہوں۔ بتائیے، آج میں آپ کی کیا مدد کر سکتی ہوں؟"
+        else "السلام علیکم $name، میں ریمبو ہوں۔ بتائیے، آج میں آپ کی کیا مدد کر سکتا ہوں؟"
         val natural = if (Eleven.enabled(this) || Speaker.lang == "hi") hindi else if (Speaker.lang == "ur") urdu else null
         Toast.makeText(this, if (Eleven.enabled(this)) "Getting real voice…" else "Playing…", Toast.LENGTH_SHORT).show()
         val real = Eleven.enabled(this)
