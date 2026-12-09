@@ -71,6 +71,7 @@ These phones kill background apps aggressively. In Settings → Apps → Rambo:
 - After a phone restart, tap the "Rambo is sleeping" notification once (Android doesn't let the mic start by itself after boot).
 
 ## Voice
+- **Voice engine → Real (ElevenLabs):** a very human-sounding voice. Free plan = about 10 minutes of speech a month. Make a free key at elevenlabs.io (Profile → API Keys → Create; turn on *Text to Speech: Access* and *Voices: Read*), paste it in the app, tap **Load my ElevenLabs voices**, pick one, then **Test voice**. When the credits run out or there's no internet, Rambo switches to the phone voice by itself.
 - **Rambo talks as a:** Girl (default) or Boy. This changes the Urdu grammar too ("kar rahi hun" / "kar raha hun").
 - **Rambo's voice:** pick one and press **Test voice**. The *"Hindi/Urdu … natural, online"* voices sound the most human. Rambo writes its replies in Hindi/Urdu script for these voices, so the accent sounds local instead of robotic.
 - No Hindi/Urdu voices in the list? Phone Settings → search *Text-to-speech* → engine **Speech Services by Google** → ⚙ → **Install voice data** → Hindi (and Urdu).

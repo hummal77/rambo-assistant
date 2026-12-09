@@ -26,6 +26,11 @@ object Prefs {
     fun voice(c: Context) = get(c, "voice", "")
     /** Rambo talks as a girl by default (feminine Urdu verbs: "kar rahi hun"). */
     fun isGirl(c: Context) = get(c, "gender", "girl") == "girl"
+
+    /** "eleven" = ElevenLabs real voice (falls back to phone voice), "phone" = Android voice only. */
+    fun voiceEngine(c: Context) = get(c, "voice_engine", "eleven")
+    fun elevenKey(c: Context) = get(c, "eleven_key").trim()
+    fun elevenVoice(c: Context) = get(c, "eleven_voice")
 }
 
 /** Urdu verbs change with gender: "kar raha hun" (boy) vs "kar rahi hun" (girl). */

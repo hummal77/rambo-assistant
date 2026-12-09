@@ -86,7 +86,7 @@ object Brain {
         } else {
             "Rambo speaks as a boy: use masculine Urdu verb forms for yourself (main kar raha hun, laga deta hun, bata dunga)."
         }
-        val speakRule = when (Speaker.lang) {
+        val speakRule = when (Speaker.scriptLang(c)) {
             "hi" -> "Also add \"speak\": the SAME reply written in Devanagari (Hindi script) so a Hindi voice can read it naturally. Use everyday Urdu/Hindustani words (not heavy Sanskrit Hindi). Keep English words and names as they are said, e.g. \"अलार्म\", \"WhatsApp\" -> \"व्हाट्सऐप\". Digits are fine."
             "ur" -> "Also add \"speak\": the SAME reply written in Urdu script so an Urdu voice can read it naturally."
             else -> ""

@@ -1,6 +1,8 @@
 package com.zuii.rambo
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -32,6 +34,81 @@ object Speaker {
     )
 
     fun isReady() = ready
+
+    @Volatile private var realBusy = false
+    private var player: MediaPlayer? = null
+    @Volatile private var sayToken = 0L
+
+    /** Which script the AI should write the spoken text in: ElevenLabs and Hindi voices read Devanagari best. */
+    fun scriptLang(c: Context): String = if (Eleven.enabled(c)) "hi" else lang
+
+    /**
+     * Main way Rambo talks. Uses the real ElevenLabs voice when it's set up,
+     * otherwise (or if it fails / credits run out) the phone's own voice.
+     * display = Roman Urdu text, natural = same text in Hindi/Urdu script (may be null).
+     */
+    fun say(c: Context, display: String, natural: String?, onDone: (() -> Unit)? = null) {
+        val app = c.applicationContext
+        if (display.isBlank() && natural.isNullOrBlank()) {
+            onDone?.let { main.post(it) }
+            return
+        }
+        val phoneText = if (!natural.isNullOrBlank() && (lang == "hi" || lang == "ur") && looksLike(natural, lang)) natural else display
+        if (!Eleven.enabled(app)) {
+            speak(phoneText, onDone)
+            return
+        }
+        stop()
+        val token = System.nanoTime()
+        sayToken = token
+        realBusy = true
+        val text = natural?.takeIf { it.isNotBlank() } ?: display
+        Thread {
+            val file = try { Eleven.synth(app, text) } catch (e: Exception) { null }
+            main.post {
+                if (sayToken != token) return@post  // something newer started talking
+                if (file == null) {
+                    realBusy = false
+                    speak(phoneText, onDone)
+                    return@post
+                }
+                try {
+                    val mp = MediaPlayer()
+                    player = mp
+                    mp.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    mp.setDataSource(file.absolutePath)
+                    mp.setOnCompletionListener {
+                        it.release(); if (player === it) player = null
+                        file.delete(); realBusy = false
+                        onDone?.invoke()
+                    }
+                    mp.setOnErrorListener { p, _, _ ->
+                        p.release(); if (player === p) player = null
+                        file.delete(); realBusy = false
+                        speak(phoneText, onDone)
+                        true
+                    }
+                    mp.prepare()
+                    mp.start()
+                } catch (e: Exception) {
+                    realBusy = false
+                    file.delete()
+                    speak(phoneText, onDone)
+                }
+            }
+        }.start()
+    }
+
+    private fun looksLike(t: String, l: String): Boolean = when (l) {
+        "hi" -> t.any { it in '\u0900'..'\u097F' }
+        "ur" -> t.any { it in '\u0600'..'\u06FF' }
+        else -> true
+    }
 
     fun init(c: Context) {
         if (tts != null) return
@@ -136,9 +213,14 @@ object Speaker {
         if (res != TextToSpeech.SUCCESS) fire(id)
     }
 
-    fun isSpeaking(): Boolean = try { tts?.isSpeaking == true } catch (e: Exception) { false }
+    fun isSpeaking(): Boolean = realBusy || try { tts?.isSpeaking == true } catch (e: Exception) { false }
 
     fun stop() {
+        sayToken = 0L
+        realBusy = false
+        try { player?.stop() } catch (_: Exception) {}
+        try { player?.release() } catch (_: Exception) {}
+        player = null
         try { tts?.stop() } catch (_: Exception) {}
         val cbs = callbacks.values.toList()
         callbacks.clear()

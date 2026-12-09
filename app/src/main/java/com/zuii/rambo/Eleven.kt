@@ -1,0 +1,96 @@
+package com.zuii.rambo
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class ElevenVoice(val id: String, val name: String, val gender: String)
+
+/** ElevenLabs: very human-sounding voices (free plan ~10 min of speech per month). */
+object Eleven {
+    private const val BASE = "https://api.elevenlabs.io/v1"
+    private val models = listOf("eleven_flash_v2_5", "eleven_turbo_v2_5", "eleven_multilingual_v2")
+
+    fun enabled(c: Context) = Prefs.voiceEngine(c) == "eleven" && Prefs.elevenKey(c).isNotBlank()
+
+    /** Your ElevenLabs voices (premade + ones you added from the Voice Library). Girls first. */
+    fun voices(c: Context): List<ElevenVoice> {
+        val key = Prefs.elevenKey(c)
+        if (key.isBlank()) return emptyList()
+        val conn = URL("$BASE/voices").openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 8000
+            conn.readTimeout = 15000
+            conn.setRequestProperty("xi-api-key", key)
+            val code = conn.responseCode
+            if (code !in 200..299) throw HttpError(code, conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "")
+            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            val arr = json.optJSONArray("voices") ?: return emptyList()
+            val out = mutableListOf<ElevenVoice>()
+            for (i in 0 until arr.length()) {
+                val v = arr.getJSONObject(i)
+                val gender = v.optJSONObject("labels")?.optString("gender", "") ?: ""
+                out.add(ElevenVoice(v.optString("voice_id"), v.optString("name"), gender.lowercase()))
+            }
+            return out.sortedWith(compareBy({ if (it.gender == "female") 0 else 1 }, { it.name }))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** Turns text into an mp3 file. Throws on any problem (caller falls back to the phone voice). */
+    fun synth(c: Context, text: String): File {
+        val key = Prefs.elevenKey(c)
+        var voice = Prefs.elevenVoice(c)
+        if (voice.isBlank()) {
+            voice = voices(c).firstOrNull()?.id ?: throw IllegalStateException("no ElevenLabs voices")
+            Prefs.put(c, "eleven_voice", voice)
+        }
+        val hasDevanagari = text.any { it in 'ऀ'..'ॿ' }
+        val tryModels = listOf(Prefs.get(c, "eleven_model")).filter { it.isNotBlank() } + models
+        var last: Exception? = null
+        for (m in tryModels.distinct()) {
+            try {
+                val f = request(c, key, voice, m, text, hasDevanagari)
+                if (Prefs.get(c, "eleven_model") != m) Prefs.put(c, "eleven_model", m)
+                return f
+            } catch (e: HttpError) {
+                last = e
+                // 400/404/422 = this model isn't available -> try the next one. Anything else: give up.
+                if (e.code !in listOf(400, 404, 422)) throw e
+            }
+        }
+        throw last ?: IllegalStateException("ElevenLabs failed")
+    }
+
+    private fun request(c: Context, key: String, voice: String, model: String, text: String, hindi: Boolean): File {
+        val body = JSONObject()
+            .put("text", text)
+            .put("model_id", model)
+            .put("voice_settings", JSONObject().put("stability", 0.45).put("similarity_boost", 0.8))
+        if (hindi && model != "eleven_multilingual_v2") body.put("language_code", "hi")
+
+        val conn = URL("$BASE/text-to-speech/$voice?output_format=mp3_22050_32").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 7000
+            conn.readTimeout = 20000
+            conn.doOutput = true
+            conn.setRequestProperty("xi-api-key", key)
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.setRequestProperty("Accept", "audio/mpeg")
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw HttpError(code, conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "")
+            }
+            val f = File(c.cacheDir, "rambo_voice_${System.nanoTime()}.mp3")
+            conn.inputStream.use { input -> f.outputStream().use { input.copyTo(it) } }
+            return f
+        } finally {
+            conn.disconnect()
+        }
+    }
+}

@@ -3,18 +3,22 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- outer ring -->
+    <!-- glow -->
     <path
-        android:strokeColor="#FF8B5CF6"
-        android:strokeWidth="3"
+        android:fillColor="#33FF2E3E"
+        android:pathData="M54,22a32,32 0,1 1,0 64a32,32 0,1 1,0 -64z" />
+    <!-- ring -->
+    <path
+        android:strokeColor="#FFFF2E3E"
+        android:strokeWidth="2.5"
         android:fillColor="#00000000"
-        android:pathData="M54,26a28,28 0,1 1,0 56a28,28 0,1 1,0 -56z" />
-    <!-- inner glow -->
+        android:pathData="M54,27a27,27 0,1 1,0 54a27,27 0,1 1,0 -54z" />
+    <!-- core -->
     <path
-        android:fillColor="#3300E5FF"
-        android:pathData="M54,32a22,22 0,1 1,0 44a22,22 0,1 1,0 -44z" />
+        android:fillColor="#FFB3121F"
+        android:pathData="M54,33a21,21 0,1 1,0 42a21,21 0,1 1,0 -42z" />
     <!-- bolt -->
     <path
-        android:fillColor="#FF00E5FF"
-        android:pathData="M58,34L42,58h11l-3,16 16,-25h-11z" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M57,38L44,57h9l-2.5,13 13,-19.5h-9z" />
 </vector>

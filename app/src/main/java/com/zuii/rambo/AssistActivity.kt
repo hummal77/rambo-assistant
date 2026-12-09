@@ -19,6 +19,7 @@ import android.speech.SpeechRecognizer
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -38,7 +39,8 @@ class AssistActivity : Activity() {
     private var closing = false
     private var busy = false
 
-    private lateinit var orb: View
+    private lateinit var orb: OrbView
+    private lateinit var timing: TextView
     private lateinit var status: TextView
     private lateinit var heard: TextView
     private lateinit var replyView: TextView
@@ -71,59 +73,68 @@ class AssistActivity : Activity() {
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
     private fun buildUi() {
+        window.navigationBarColor = Color.parseColor("#0E0E11")
         val root = FrameLayout(this)
-        root.setBackgroundColor(Color.parseColor("#99000000"))
+        root.setBackgroundColor(Color.parseColor("#B3000000"))
         root.setOnClickListener { close() }
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(22), dp(24), dp(34))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#17171F"))
-                val r = dp(28).toFloat()
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(12), dp(24), dp(30))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#1A0A0D"), Color.parseColor("#0E0E11"), Color.parseColor("#0E0E11"))
+            ).apply {
+                val r = dp(32).toFloat()
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(1, Color.parseColor("#3A1A1F"))
             }
             isClickable = true
             setOnClickListener { if (!busy) listen() }
         }
 
+        // grab handle
+        card.addView(View(this).apply {
+            background = Ui.rounded(this@AssistActivity, Color.parseColor("#3A3A42"), 100)
+        }, LinearLayout.LayoutParams(dp(42), dp(5)).apply { bottomMargin = dp(10) })
+
+        // header: RAMBO + close
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        orb = View(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#00E5FF"), Color.parseColor("#8B5CF6"))
-            ).apply { shape = GradientDrawable.OVAL }
+        header.addView(Ui.text(this, "RAMBO", 13f, Ui.TEXT, Ui.BLACK, 0.3f),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        timing = Ui.text(this, "", 11f, Ui.RED, Ui.BOLD, 0.08f).apply {
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = Ui.rounded(this@AssistActivity, Ui.RED_SOFT, 100)
+            visibility = View.GONE
         }
-        header.addView(orb, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(12) })
-        header.addView(TextView(this).apply {
-            text = "Rambo"
-            setTextColor(Color.WHITE)
-            textSize = 22f
-            typeface = Typeface.DEFAULT_BOLD
+        header.addView(timing)
+        header.addView(Ui.icon(this, R.drawable.ic_close, Ui.MUTED, 22).apply {
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginStart = dp(8) }
+            setOnClickListener { Speaker.stop(); close() }
         })
-        card.addView(header)
+        card.addView(header, Ui.lp())
 
-        status = TextView(this).apply {
-            setTextColor(Color.parseColor("#9CA3AF"))
-            textSize = 14f
-            setPadding(0, dp(10), 0, 0)
+        orb = OrbView(this)
+        card.addView(orb, LinearLayout.LayoutParams(dp(170), dp(170)).apply { topMargin = dp(4) })
+
+        status = Ui.text(this, "", 12f, Ui.RED, Ui.BOLD, 0.22f).apply { gravity = Gravity.CENTER }
+        heard = Ui.text(this, "", 21f, Ui.TEXT, Ui.BOLD).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, 0)
         }
-        heard = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 19f
-            setPadding(0, dp(10), 0, 0)
+        replyView = Ui.text(this, "", 16.5f, Color.parseColor("#D4D4D8")).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(12), dp(4), 0)
+            setLineSpacing(0f, 1.15f)
         }
-        replyView = TextView(this).apply {
-            setTextColor(Color.parseColor("#00E5FF"))
-            textSize = 17f
-            setPadding(0, dp(12), 0, 0)
-        }
-        card.addView(status)
-        card.addView(heard)
-        card.addView(replyView)
+        card.addView(status, Ui.lp())
+        card.addView(heard, Ui.lp())
+        card.addView(replyView, Ui.lp())
 
         root.addView(card, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
@@ -158,7 +169,9 @@ class AssistActivity : Activity() {
             .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
         heard.text = ""
         replyView.text = ""
-        status.text = "Haan ${Prefs.userName(this)}, bolo..."
+        timing.visibility = View.GONE
+        orb.mode = OrbView.Mode.LISTENING
+        status.text = "HAAN ${Prefs.userName(this).uppercase()}, BOLO"
         beep()
         try {
             r.startListening(i)
@@ -178,21 +191,20 @@ class AssistActivity : Activity() {
 
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
-            status.text = "Sun ${G.raha(this@AssistActivity)} hun..."
+            status.text = "SUN ${G.raha(this@AssistActivity).uppercase()} HUN\u2026"
         }
         override fun onBeginningOfSpeech() {}
         override fun onRmsChanged(rmsdB: Float) {
-            val s = 1f + (rmsdB.coerceIn(0f, 10f) / 10f) * 0.7f
-            orb.scaleX = s
-            orb.scaleY = s
+            orb.setLevel(rmsdB.coerceIn(0f, 10f) / 10f)
         }
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {
-            status.text = "..."
-            orb.scaleX = 1f; orb.scaleY = 1f
+            orb.setLevel(0f)
+            orb.mode = OrbView.Mode.THINKING
         }
         override fun onError(error: Int) {
             if (busy) return
+            orb.mode = OrbView.Mode.IDLE
             status.text = when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Kuch sunai nahi diya."
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Internet ka masla hai."
@@ -220,7 +232,8 @@ class AssistActivity : Activity() {
     private fun handle(text: String) {
         busy = true
         heard.text = "“$text”"
-        status.text = "Soch ${G.raha(this)} hun..."
+        status.text = "SOCH ${G.raha(this).uppercase()} HUN\u2026"
+        orb.mode = OrbView.Mode.THINKING
         val app = applicationContext
         val t0 = System.currentTimeMillis()
         Thread {
@@ -241,10 +254,14 @@ class AssistActivity : Activity() {
     private fun finishCommand(cmd: Command, ms: Long) {
         if (isFinishing || isDestroyed) return
         val res = Actions.execute(this, cmd)
-        status.text = "\u26A1 %.1fs".format(ms / 1000.0)
+        status.text = ""
+        timing.text = "\u26A1 %.1fs".format(ms / 1000.0)
+        timing.visibility = View.VISIBLE
         replyView.text = res.reply
         busy = false
-        Speaker.speak(res.speak ?: res.reply) {
+        orb.mode = OrbView.Mode.SPEAKING
+        Speaker.say(this, res.reply, res.speak) {
+            if (!closing) orb.mode = OrbView.Mode.IDLE
             if (res.listenAgain && !res.launched && !closing) listen()
             else if (!res.launched) close()
         }

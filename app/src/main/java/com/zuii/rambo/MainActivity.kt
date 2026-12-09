@@ -5,8 +5,8 @@ import android.app.Activity
 import android.app.AlarmManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -15,56 +15,64 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
-import android.text.InputType
-import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
-import android.widget.Button
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import java.util.Calendar
 
-/** Setup screen: settings, permissions, start/stop "Oye Rambo". */
+/** Home + settings screen (black & red design). */
 class MainActivity : Activity() {
 
     private val main = Handler(Looper.getMainLooper())
-    private lateinit var list: LinearLayout
-    private lateinit var keyEt: EditText
+    private lateinit var root: LinearLayout
+
+    private lateinit var pill: TextView
+    private lateinit var greeting: TextView
+    private lateinit var wakeSwitch: Switch
+    private lateinit var wakeSub: TextView
+    private lateinit var setupCount: TextView
     private lateinit var nameEt: EditText
+    private lateinit var keyEt: EditText
+    private lateinit var elevenEt: EditText
     private lateinit var modelEt: EditText
-    private lateinit var testEt: EditText
+    private lateinit var cmdEt: EditText
     private lateinit var langSp: Spinner
     private lateinit var musicSp: Spinner
-    private lateinit var genderSp: Spinner
-    private lateinit var voiceSp: Spinner
-    private var voiceOpts: List<VoiceOption> = emptyList()
-    private lateinit var permBtn: Button
-    private lateinit var accBtn: Button
-    private lateinit var overlayBtn: Button
-    private lateinit var batteryBtn: Button
-    private lateinit var exactBtn: Button
-    private lateinit var wakeBtn: Button
+    private lateinit var phoneVoiceSp: Spinner
+    private lateinit var elevenVoiceSp: Spinner
+    private lateinit var elevenBlock: LinearLayout
+    private var phoneVoices: List<VoiceOption> = emptyList()
+    private var elevenVoices: List<ElevenVoice> = emptyList()
+    private var engine = "eleven"
+    private var gender = "girl"
+    private var ignoreSwitch = false
 
     private val langs = listOf(
-        "en-IN" to "Urdu + English mix (Roman) - recommended",
+        "en-IN" to "Urdu + English mix (recommended)",
         "ur-PK" to "Urdu (Pakistan)",
         "hi-IN" to "Hindi",
         "en-US" to "English only"
     )
-    private val genders = listOf(
-        "girl" to "Girl (larki ki awaz)",
-        "boy" to "Boy (larke ki tarah baat kare)"
-    )
-    private val musics = listOf(
-        "youtube" to "YouTube",
-        "ytmusic" to "YouTube Music",
-        "spotify" to "Spotify"
-    )
+    private val musics = listOf("youtube" to "YouTube", "ytmusic" to "YouTube Music", "spotify" to "Spotify")
+
+    private class SetupItem(val icon: Int, val title: String, val sub: String, val done: () -> Boolean, val fix: () -> Unit) {
+        var status: FrameLayout? = null
+        var badge: FrameLayout? = null
+    }
+    private lateinit var setup: List<SetupItem>
+
+    private fun dp(v: Int) = Ui.dp(this, v)
+    private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
     private fun runtimePerms(): Array<String> {
         val p = mutableListOf(
@@ -77,10 +85,12 @@ class MainActivity : Activity() {
         return p.toTypedArray()
     }
 
-    private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = Ui.BG
+        window.navigationBarColor = Ui.BG
+        engine = Prefs.voiceEngine(this)
+        gender = Prefs.get(this, "gender", "girl")
         buildUi()
         if (Prefs.wakeEnabled(this) && granted(Manifest.permission.RECORD_AUDIO) && WakeWordService.instance == null) {
             WakeWordService.start(this)
@@ -90,208 +100,436 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refresh()
-        if (voiceOpts.isEmpty()) loadVoices()
+        if (phoneVoices.isEmpty()) loadPhoneVoices()
+        if (elevenVoices.isEmpty() && Prefs.elevenKey(this).isNotBlank()) loadElevenVoices(silent = true)
     }
 
-    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+    override fun onPause() {
+        super.onPause()
+        save()
+    }
 
-    // ---------- UI helpers ----------
-    private fun text(t: String, size: Float = 14f, color: String = "#C9CAD3", bold: Boolean = false, top: Int = 6): TextView =
-        TextView(this).apply {
-            text = t
-            textSize = size
-            setTextColor(Color.parseColor(color))
-            if (bold) typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(top), 0, dp(2))
-        }.also { list.addView(it) }
+    // ------------------------------------------------------------------ UI
 
-    private fun section(t: String) = text(t, 13f, "#00E5FF", bold = true, top = 22)
+    private fun add(v: View, lp: LinearLayout.LayoutParams = Ui.lp()) = root.addView(v, lp)
 
-    private fun input(hint: String, value: String, secret: Boolean = false): EditText =
-        EditText(this).apply {
-            this.hint = hint
-            setText(value)
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#6B7280"))
-            textSize = 15f
-            setSingleLine(true)
-            inputType = if (secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            else InputType.TYPE_CLASS_TEXT
-        }.also { list.addView(it, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
-
-    private fun button(t: String, primary: Boolean = false, onClick: () -> Unit): Button =
-        Button(this).apply {
-            text = t
-            isAllCaps = false
-            textSize = 15f
-            setTextColor(if (primary) Color.BLACK else Color.WHITE)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor(if (primary) "#00E5FF" else "#22222E"))
-            }
-            setOnClickListener { onClick() }
-        }.also {
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52))
-            lp.topMargin = dp(8)
-            list.addView(it, lp)
-        }
-
-    private fun spinner(items: List<Pair<String, String>>, current: String): Spinner =
-        Spinner(this).apply {
-            val ad = object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_spinner_item, items.map { it.second }) {
-                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
-                    super.getView(position, convertView, parent).also { (it as? TextView)?.setTextColor(Color.WHITE) }
-            }
-            ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            adapter = ad
-            setSelection(items.indexOfFirst { it.first == current }.coerceAtLeast(0))
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {}
-                override fun onNothingSelected(p: AdapterView<*>?) {}
-            }
-        }.also { list.addView(it) }
-
-    // ---------- Screen ----------
     private fun buildUi() {
-        val scroll = ScrollView(this)
-        list = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(28), dp(22), dp(40))
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Ui.BG)
+            isVerticalScrollBarEnabled = false
         }
-        scroll.addView(list)
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(48))
+        }
+        scroll.addView(root)
         setContentView(scroll)
 
-        text("Rambo", 34f, "#FFFFFF", bold = true, top = 0)
-        text("Your sasta Jarvis. Say \"Oye Rambo\", wait for the beep, then give your command.", 14f)
-
-        button("Talk to Rambo now", primary = true) {
-            save(); startActivity(Intent(this, AssistActivity::class.java))
-        }
-        wakeBtn = button("Start \"Oye Rambo\" listening") { toggleWake() }
-
-        section("1. YOUR SETTINGS")
-        text("Your name (Rambo will call you this)", 12f)
-        nameEt = input("e.g. Hummal", Prefs.get(this, "user_name", ""))
-        text("Gemini API key (free from aistudio.google.com/apikey)", 12f)
-        keyEt = input("Paste key here", Prefs.apiKey(this), secret = true)
-        button("Get a free Gemini key") {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")))
-        }
-        text("Language you speak", 12f)
-        langSp = spinner(langs, Prefs.lang(this))
-        text("Play songs on", 12f)
-        musicSp = spinner(musics, Prefs.musicApp(this))
-        text("Rambo talks as a", 12f)
-        genderSp = spinner(genders, Prefs.get(this, "gender", "girl"))
-        text("Rambo's voice (try each with Test voice, \"natural, online\" ones sound most real)", 12f)
-        voiceSp = spinner(listOf("" to "Loading voices..."), "")
-        button("Test voice") { testVoice() }
-        text("No Hindi/Urdu voices? Phone Settings > search \"Text-to-speech\" > Preferred engine: Speech Services by Google > \u2699 > Install voice data > Hindi (and Urdu).", 12f, "#9CA3AF")
-        text("AI model (leave as is unless it stops working)", 12f)
-        modelEt = input(Prefs.DEFAULT_MODEL, Prefs.model(this))
-        button("Save settings", primary = true) {
+        buildTopBar()
+        buildHero()
+        buildQuickCommands()
+        buildTypeBox()
+        buildSetup()
+        buildProfile()
+        buildVoice()
+        add(Ui.primaryButton(this, "Save settings") {
             save(); Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
-        }
-
-        section("2. ONE-TIME PHONE SETUP (do all)")
-        permBtn = button("Allow permissions") { requestPermissions(runtimePerms(), 1) }
-        accBtn = button("Turn on Accessibility (WhatsApp auto-send)") {
-            Toast.makeText(this, "Find \"Rambo WhatsApp helper\" (maybe under Installed apps) and turn it ON", Toast.LENGTH_LONG).show()
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
-        text("Greyed out / \"Restricted setting\"? Tap below -> top-right ⋮ -> \"Allow restricted settings\", then try again.", 12f, "#9CA3AF")
-        button("Open Rambo app info") {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-        }
-        overlayBtn = button("Allow \"Display over other apps\"") {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-        }
-        batteryBtn = button("Don't let battery saver kill Rambo") {
-            try {
-                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-            } catch (e: Exception) {
-                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            }
-        }
-        exactBtn = button("Allow exact reminders") {
-            if (Build.VERSION.SDK_INT >= 31) {
-                startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
-            }
-        }
-
-        section("3. TEST BY TYPING")
-        testEt = input("e.g. kal subah 7 baje alarm laga do", "")
-        button("Run command") {
-            val t = testEt.text.toString().trim()
-            if (t.isNotEmpty()) {
-                save()
-                AssistActivity.typedCommand = t
-                startActivity(Intent(this, AssistActivity::class.java))
-            }
-        }
-
-        section("THINGS YOU CAN SAY")
-        text(
-            "• Kal subah 7 baje ka alarm laga do\n" +
-                "• 10 minute ka timer lagao\n" +
-                "• Aadhe ghante baad yaad dilana k chai band karni hai\n" +
-                "• Atif Aslam ka Tajdar-e-Haram chalao\n" +
-                "• Instagram kholo\n" +
-                "• WhatsApp pe Billa ko bolo k main aaj nahi aa raha\n" +
-                "• Ammi ko call karo\n" +
-                "• Torch on karo / volume full karo\n" +
-                "• Germany yahan se kitni door hai?\n" +
-                "• Battery kitni hai?",
-            14f, "#E5E7EB"
-        )
-        text("Tip: you can also set Rambo as your phone's Digital assistant app (Settings > Apps > Default apps) so holding the home button opens it.", 12f, "#9CA3AF", top = 16)
+        }, Ui.lp().apply { topMargin = dp(22) })
+        buildExamples()
+        add(Ui.text(this, "Rambo v${BuildConfig.VERSION_NAME}", 12f, Ui.DIM).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(24), 0, 0)
+        })
     }
 
+    private fun buildTopBar() {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val logo = FrameLayout(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR, intArrayOf(Ui.RED, Ui.RED_DARK)
+            ).apply { shape = GradientDrawable.OVAL }
+            addView(Ui.icon(this@MainActivity, R.drawable.ic_bolt, Color.WHITE, 16),
+                FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
+        }
+        bar.addView(logo, LinearLayout.LayoutParams(dp(30), dp(30)))
+        bar.addView(Ui.text(this, "RAMBO", 18f, Ui.TEXT, Ui.BLACK, 0.22f).apply {
+            setPadding(dp(12), 0, 0, 0)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        pill = Ui.pill(this)
+        bar.addView(pill)
+        add(bar)
+
+        greeting = Ui.text(this, "", 28f, Ui.TEXT, Ui.BOLD).apply { setPadding(dp(2), dp(26), 0, 0) }
+        add(greeting)
+        add(Ui.text(this, "Say “Oye Rambo” or tap the core.", 15f, Ui.MUTED).apply {
+            setPadding(dp(2), dp(6), 0, 0)
+        })
+        updateGreeting()
+    }
+
+    private fun updateGreeting() {
+        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val part = when (h) { in 5..11 -> "Good morning"; in 12..16 -> "Good afternoon"; else -> "Good evening" }
+        val n = Prefs.get(this, "user_name", "").trim()
+        greeting.text = if (n.isBlank()) "$part." else "$part,\n$n."
+    }
+
+    private fun buildHero() {
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = GradientDrawable().apply {
+                gradientType = GradientDrawable.RADIAL_GRADIENT
+                gradientRadius = Ui.dpf(this@MainActivity, 260f)
+                setGradientCenter(0.5f, 0.3f)
+                colors = intArrayOf(Color.parseColor("#3D0A12"), Color.parseColor("#17080A"), Ui.SURFACE)
+                cornerRadius = Ui.dpf(this@MainActivity, 28f)
+                setStroke(1, Color.parseColor("#3A1A1F"))
+            }
+            setPadding(dp(16), dp(22), dp(16), dp(16))
+        }
+        val orb = OrbView(this).apply {
+            setOnClickListener { save(); startActivity(Intent(this@MainActivity, AssistActivity::class.java)) }
+        }
+        hero.addView(orb, LinearLayout.LayoutParams(dp(210), dp(210)))
+        hero.addView(Ui.text(this, "TAP TO TALK", 12f, Ui.RED, Ui.BOLD, 0.25f).apply {
+            setPadding(0, dp(2), 0, dp(18))
+        })
+
+        // Wake word row
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.rounded(this@MainActivity, Color.parseColor("#CC0E0E11"), 18, Ui.STROKE)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        row.addView(Ui.iconBadge(this, R.drawable.ic_wave))
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+        }
+        texts.addView(Ui.text(this, "Wake word", 16f, Ui.TEXT, Ui.BOLD))
+        wakeSub = Ui.text(this, "", 13f, Ui.MUTED)
+        texts.addView(wakeSub)
+        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        wakeSwitch = Switch(this).apply {
+            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+            thumbTintList = ColorStateList(states, intArrayOf(Color.WHITE, Ui.MUTED))
+            trackTintList = ColorStateList(states, intArrayOf(Ui.RED, Ui.SURFACE2))
+            setOnCheckedChangeListener { _, _ -> if (!ignoreSwitch) toggleWake() }
+        }
+        row.addView(wakeSwitch)
+        hero.addView(row, Ui.lp())
+        add(hero, Ui.lp().apply { topMargin = dp(22) })
+    }
+
+    private fun runTyped(t: String) {
+        save()
+        AssistActivity.typedCommand = t
+        startActivity(Intent(this, AssistActivity::class.java))
+    }
+
+    private fun buildQuickCommands() {
+        add(Ui.sectionLabel(this, "Quick commands"))
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val items = listOf(
+            Triple(R.drawable.ic_alarm, "Alarm 7 AM", "kal subah 7 baje ka alarm laga do"),
+            Triple(R.drawable.ic_music, "Play a song", "koi acha sa Pakistani gana chalao"),
+            Triple(R.drawable.ic_flash, "Torch", "torch on karo"),
+            Triple(R.drawable.ic_globe, "How far is Germany?", "Germany yahan se kitni door hai?"),
+            Triple(R.drawable.ic_battery, "Battery", "battery kitni hai?"),
+            Triple(R.drawable.ic_bell, "Remind me", "10 minute baad yaad dilana k paani peena hai")
+        )
+        items.forEach { (ic, label, cmd) ->
+            row.addView(Ui.chip(this, ic, label) { runTyped(cmd) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(8)
+                })
+        }
+        scroll.addView(row)
+        add(scroll)
+    }
+
+    private fun buildTypeBox() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.rounded(this@MainActivity, Ui.SURFACE, 20, Ui.STROKE)
+            setPadding(dp(16), dp(6), dp(6), dp(6))
+        }
+        cmdEt = EditText(this).apply {
+            hint = "Type a command…"
+            setHintTextColor(Ui.DIM)
+            setTextColor(Ui.TEXT)
+            textSize = 15f
+            background = null
+            setSingleLine(true)
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setOnEditorActionListener { _, _, _ -> sendTyped(); true }
+        }
+        box.addView(cmdEt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val send = FrameLayout(this).apply {
+            background = Ui.pressable(this@MainActivity,
+                GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.RED) }, 100)
+            addView(Ui.icon(this@MainActivity, R.drawable.ic_send, Color.WHITE, 20),
+                FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+            setOnClickListener { sendTyped() }
+        }
+        box.addView(send, LinearLayout.LayoutParams(dp(46), dp(46)))
+        add(box, Ui.lp().apply { topMargin = dp(12) })
+    }
+
+    private fun sendTyped() {
+        val t = cmdEt.text.toString().trim()
+        if (t.isNotEmpty()) {
+            cmdEt.setText("")
+            runTyped(t)
+        }
+    }
+
+    private fun buildSetup() {
+        val label = Ui.sectionLabel(this, "Phone setup", "")
+        setupCount = label.findViewWithTag("right")
+        add(label)
+        setup = listOf(
+            SetupItem(R.drawable.ic_mic, "Permissions", "Mic, contacts, calls, location, notifications",
+                { runtimePerms().all { granted(it) } }, { requestPermissions(runtimePerms(), 1) }),
+            SetupItem(R.drawable.ic_access, "WhatsApp auto-send", "Accessibility → Rambo WhatsApp helper → ON",
+                { RamboAccessibility.isEnabled(this) }, {
+                    Toast.makeText(this, "Turn ON \"Rambo WhatsApp helper\"", Toast.LENGTH_LONG).show()
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }),
+            SetupItem(R.drawable.ic_lock, "Unlock restricted settings", "If Accessibility is greyed out: ⋮ → Allow restricted settings",
+                { RamboAccessibility.isEnabled(this) }, {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }),
+            SetupItem(R.drawable.ic_layers, "Pop up over other apps", "So “Oye Rambo” works from anywhere",
+                { Settings.canDrawOverlays(this) }, {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                }),
+            SetupItem(R.drawable.ic_battery, "Keep Rambo awake", "Battery saver won’t stop him",
+                { getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName) }, {
+                    try {
+                        startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+                    } catch (e: Exception) {
+                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    }
+                }),
+            SetupItem(R.drawable.ic_alarm, "Exact reminders", "Reminders ring right on time",
+                { Build.VERSION.SDK_INT < 31 || getSystemService(AlarmManager::class.java).canScheduleExactAlarms() }, {
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+                    }
+                })
+        )
+        val card = Ui.card(this)
+        setup.forEachIndexed { i, item ->
+            if (i > 0) card.addView(Ui.divider(this))
+            card.addView(setupRow(item))
+        }
+        add(card)
+    }
+
+    private fun setupRow(item: SetupItem): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(10), dp(12), dp(10), dp(12))
+        background = Ui.pressable(this@MainActivity, Ui.rounded(this@MainActivity, Color.TRANSPARENT, 16), 16)
+        val badge = Ui.iconBadge(this@MainActivity, item.icon)
+        item.badge = badge
+        addView(badge)
+        val texts = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, dp(8), 0)
+        }
+        texts.addView(Ui.text(this@MainActivity, item.title, 15f, Ui.TEXT, Ui.BOLD))
+        texts.addView(Ui.text(this@MainActivity, item.sub, 12.5f, Ui.MUTED).apply { setPadding(0, dp(2), 0, 0) })
+        addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val status = FrameLayout(this@MainActivity)
+        item.status = status
+        addView(status, LinearLayout.LayoutParams(dp(28), dp(28)))
+        setOnClickListener { item.fix() }
+    }
+
+    private fun field(card: LinearLayout, iconRes: Int, label: String, view: View, first: Boolean = false) {
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), if (first) dp(10) else dp(18), dp(8), dp(8))
+        }
+        head.addView(Ui.icon(this, iconRes, Ui.RED, 16))
+        head.addView(Ui.text(this, label, 13f, Ui.MUTED, Ui.MEDIUM).apply { setPadding(dp(8), 0, 0, 0) })
+        card.addView(head)
+        card.addView(view, Ui.lp().apply { marginStart = dp(6); marginEnd = dp(6) })
+    }
+
+    private fun link(t: String, url: String): TextView = Ui.text(this, t, 13f, Ui.RED, Ui.BOLD).apply {
+        setPadding(dp(10), dp(10), dp(10), dp(4))
+        setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    }
+
+    private fun buildProfile() {
+        add(Ui.sectionLabel(this, "Profile & brain"))
+        val card = Ui.card(this).apply { setPadding(dp(10), dp(6), dp(10), dp(16)) }
+        nameEt = Ui.input(this, "Your name", Prefs.get(this, "user_name", ""))
+        field(card, R.drawable.ic_person, "Your name (Rambo calls you this)", nameEt, first = true)
+        keyEt = Ui.input(this, "Paste Gemini key", Prefs.apiKey(this), secret = true)
+        field(card, R.drawable.ic_key, "Gemini API key (the brain, free)", keyEt)
+        card.addView(link("Get a free Gemini key →", "https://aistudio.google.com/apikey"))
+        langSp = Ui.spinner(this, langs.map { it.second })
+        langSp.setSelection(langs.indexOfFirst { it.first == Prefs.lang(this) }.coerceAtLeast(0))
+        field(card, R.drawable.ic_globe, "Language you speak", langSp)
+        musicSp = Ui.spinner(this, musics.map { it.second })
+        musicSp.setSelection(musics.indexOfFirst { it.first == Prefs.musicApp(this) }.coerceAtLeast(0))
+        field(card, R.drawable.ic_music, "Play songs on", musicSp)
+        modelEt = Ui.input(this, Prefs.DEFAULT_MODEL, Prefs.model(this))
+        field(card, R.drawable.ic_bolt, "AI model (leave as is)", modelEt)
+        add(card)
+    }
+
+    private fun buildVoice() {
+        add(Ui.sectionLabel(this, "Voice"))
+        val card = Ui.card(this).apply { setPadding(dp(10), dp(6), dp(10), dp(16)) }
+
+        field(card, R.drawable.ic_person, "Rambo talks as a", Ui.segmented(this,
+            listOf("girl" to "Girl", "boy" to "Boy"), gender) { gender = it; save() }, first = true)
+
+        field(card, R.drawable.ic_wave, "Voice engine", Ui.segmented(this,
+            listOf("eleven" to "Real (ElevenLabs)", "phone" to "Phone voice"), engine) {
+            engine = it; save(); elevenBlock.visibility = if (it == "eleven") View.VISIBLE else View.GONE
+        })
+
+        elevenBlock = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        elevenEt = Ui.input(this, "Paste ElevenLabs key (sk_…)", Prefs.elevenKey(this), secret = true)
+        field(elevenBlock, R.drawable.ic_key, "ElevenLabs API key", elevenEt)
+        elevenBlock.addView(link("Get a free ElevenLabs key →", "https://elevenlabs.io/app/settings/api-keys"))
+        elevenVoiceSp = Ui.spinner(this, listOf("Paste key, then tap Load voices"))
+        field(elevenBlock, R.drawable.ic_mic, "Real voice", elevenVoiceSp)
+        elevenBlock.addView(Ui.ghostButton(this, "Load my ElevenLabs voices") { save(); loadElevenVoices(silent = false) },
+            Ui.lp().apply { topMargin = dp(10); marginStart = dp(6); marginEnd = dp(6) })
+        elevenBlock.visibility = if (engine == "eleven") View.VISIBLE else View.GONE
+        card.addView(elevenBlock)
+
+        phoneVoiceSp = Ui.spinner(this, listOf("Loading voices…"))
+        field(card, R.drawable.ic_chat, "Backup phone voice (used offline / when credits run out)", phoneVoiceSp)
+
+        card.addView(Ui.ghostButton(this, "▶  Test voice") { testVoice() },
+            Ui.lp().apply { topMargin = dp(14); marginStart = dp(6); marginEnd = dp(6) })
+        add(card)
+    }
+
+    private fun buildExamples() {
+        add(Ui.sectionLabel(this, "Things you can say"))
+        val card = Ui.card(this).apply { setPadding(dp(16), dp(12), dp(16), dp(12)) }
+        listOf(
+            "Kal subah 7 baje ka alarm laga do",
+            "Aadhe ghante baad yaad dilana k chai band karni hai",
+            "Atif Aslam ka gana chalao",
+            "Instagram kholo",
+            "WhatsApp pe Billa ko bolo k main aaj nahi aa raha",
+            "Ammi ko call karo",
+            "Torch on karo / volume full karo",
+            "Germany yahan se kitni door hai?"
+        ).forEach { s ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(8), 0, dp(8))
+                setOnClickListener { runTyped(s) }
+            }
+            row.addView(View(this).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.RED) }
+            }, LinearLayout.LayoutParams(dp(6), dp(6)))
+            row.addView(Ui.text(this, "“$s”", 14.5f, Ui.TEXT).apply { setPadding(dp(14), 0, 0, 0) })
+            card.addView(row)
+        }
+        add(card)
+    }
+
+    // ------------------------------------------------------------------ logic
+
     private fun save() {
+        if (!::nameEt.isInitialized) return
         Prefs.put(this, "user_name", nameEt.text.toString().trim())
         Prefs.put(this, "api_key", keyEt.text.toString().trim())
+        Prefs.put(this, "eleven_key", elevenEt.text.toString().trim())
         Prefs.put(this, "model", modelEt.text.toString().trim().ifBlank { Prefs.DEFAULT_MODEL })
         Prefs.put(this, "lang", langs[langSp.selectedItemPosition.coerceIn(0, langs.size - 1)].first)
         Prefs.put(this, "music", musics[musicSp.selectedItemPosition.coerceIn(0, musics.size - 1)].first)
-        Prefs.put(this, "gender", genders[genderSp.selectedItemPosition.coerceIn(0, genders.size - 1)].first)
-        val vi = voiceSp.selectedItemPosition
-        if (voiceOpts.isNotEmpty() && vi in voiceOpts.indices) {
-            Prefs.put(this, "voice", voiceOpts[vi].name)
-        }
+        Prefs.put(this, "gender", gender)
+        Prefs.put(this, "voice_engine", engine)
+        val pv = phoneVoiceSp.selectedItemPosition
+        if (phoneVoices.isNotEmpty() && pv in phoneVoices.indices) Prefs.put(this, "voice", phoneVoices[pv].name)
+        val ev = elevenVoiceSp.selectedItemPosition
+        if (elevenVoices.isNotEmpty() && ev in elevenVoices.indices) Prefs.put(this, "eleven_voice", elevenVoices[ev].id)
         Speaker.applyVoice()
+        updateGreeting()
     }
 
-    private fun loadVoices(tries: Int = 0) {
+    private fun loadPhoneVoices(tries: Int = 0) {
         if (!Speaker.isReady()) {
-            if (tries < 20) main.postDelayed({ loadVoices(tries + 1) }, 500)
+            if (tries < 20) main.postDelayed({ loadPhoneVoices(tries + 1) }, 500)
             return
         }
-        voiceOpts = Speaker.voiceOptions()
-        val labels = if (voiceOpts.isEmpty()) listOf("Default voice") else voiceOpts.map { it.label }
-        val ad = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, labels) {
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
-                super.getView(position, convertView, parent).also { (it as? TextView)?.setTextColor(Color.WHITE) }
+        phoneVoices = Speaker.voiceOptions()
+        Ui.setLabels(this, phoneVoiceSp, if (phoneVoices.isEmpty()) listOf("Default voice") else phoneVoices.map { it.label })
+        val idx = phoneVoices.indexOfFirst { it.name == Prefs.voice(this) }
+        phoneVoiceSp.setSelection(if (idx < 0) 0 else idx)
+    }
+
+    private fun loadElevenVoices(silent: Boolean) {
+        if (Prefs.elevenKey(this).isBlank()) {
+            if (!silent) Toast.makeText(this, "Paste your ElevenLabs key first", Toast.LENGTH_SHORT).show()
+            return
         }
-        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        voiceSp.adapter = ad
-        val saved = Prefs.voice(this)
-        var idx = voiceOpts.indexOfFirst { it.name == saved }
-        if (idx < 0) idx = 0   // list is sorted best-first, so 0 = most natural Hindi/Urdu voice
-        voiceSp.setSelection(idx)
+        Ui.setLabels(this, elevenVoiceSp, listOf("Loading voices…"))
+        val app = applicationContext
+        Thread {
+            var list: List<ElevenVoice> = emptyList()
+            val msg = try {
+                list = Eleven.voices(app); "ok"
+            } catch (e: HttpError) {
+                if (e.code == 401) "Key galat hai ya 'Voices: Read' permission off hai" else "ElevenLabs error ${e.code}"
+            } catch (e: Exception) {
+                "Internet check karo"
+            }
+            main.post {
+                if (isFinishing) return@post
+                elevenVoices = list
+                if (msg != "ok" || elevenVoices.isEmpty()) {
+                    Ui.setLabels(this, elevenVoiceSp, listOf(if (msg == "ok") "No voices found" else msg))
+                    if (!silent) Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                Ui.setLabels(this, elevenVoiceSp, elevenVoices.map {
+                    if (it.gender.isNotBlank()) "${it.name}  ·  ${it.gender}" else it.name
+                })
+                val idx = elevenVoices.indexOfFirst { it.id == Prefs.elevenVoice(this) }
+                elevenVoiceSp.setSelection(if (idx < 0) 0 else idx)
+                if (!silent) Toast.makeText(this, "${elevenVoices.size} voices loaded", Toast.LENGTH_SHORT).show()
+            }
+        }.start()
     }
 
     private fun testVoice() {
         save()
         val name = Prefs.userName(this)
         val girl = Prefs.isGirl(this)
-        val line = when (Speaker.lang) {
-            "hi" -> if (girl) "अस्सलाम ओ अलैकुम $name! मैं रैम्बो हूँ। बताइए, आज मैं आपकी क्या मदद कर सकती हूँ?"
-                    else "अस्सलाम ओ अलैकुम $name! मैं रैम्बो हूँ। बताइए, आज मैं आपकी क्या मदद कर सकता हूँ?"
-            "ur" -> if (girl) "السلام علیکم $name! میں ریمبو ہوں۔ بتائیے، آج میں آپ کی کیا مدد کر سکتی ہوں؟"
-                    else "السلام علیکم $name! میں ریمبو ہوں۔ بتائیے، آج میں آپ کی کیا مدد کر سکتا ہوں؟"
-            else -> "Assalam o Alaikum $name! Main Rambo hun. Batao, aaj main aap ki kya madad kar ${G.sakta(this)} hun?"
-        }
-        Speaker.speak(line)
+        val roman = "Assalam o Alaikum $name! Main Rambo hun. Batao, aaj main aap ki kya madad kar ${G.sakta(this)} hun?"
+        val hindi = if (girl) "अस्सलाम ओ अलैकुम $name! मैं रैम्बो हूँ। बताइए, आज मैं आपकी क्या मदद कर सकती हूँ?"
+        else "अस्सलाम ओ अलैकुम $name! मैं रैम्बो हूँ। बताइए, आज मैं आपकी क्या मदद कर सकता हूँ?"
+        val urdu = if (girl) "السلام علیکم $name! میں ریمبو ہوں۔ بتائیے، آج میں آپ کی کیا مدد کر سکتی ہوں؟"
+        else "السلام علیکم $name! میں ریمبو ہوں۔ بتائیے، آج میں آپ کی کیا مدد کر سکتا ہوں؟"
+        val natural = if (Eleven.enabled(this) || Speaker.lang == "hi") hindi else if (Speaker.lang == "ur") urdu else null
+        Toast.makeText(this, if (Eleven.enabled(this)) "Getting real voice…" else "Playing…", Toast.LENGTH_SHORT).show()
+        Speaker.say(this, roman, natural)
     }
 
     private fun toggleWake() {
@@ -303,29 +541,42 @@ class MainActivity : Activity() {
         } else {
             if (!granted(Manifest.permission.RECORD_AUDIO)) {
                 requestPermissions(runtimePerms(), 1)
-                Toast.makeText(this, "Allow microphone first", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Allow the microphone first", Toast.LENGTH_SHORT).show()
+                main.postDelayed({ refresh() }, 300)
                 return
             }
             Prefs.setWakeEnabled(this, true)
             WakeWordService.start(this)
         }
-        main.postDelayed({ refresh() }, 600)
-    }
-
-    private fun mark(b: Button, done: Boolean, todo: String, ok: String) {
-        b.text = if (done) "✅  $ok" else todo
+        main.postDelayed({ refresh() }, 700)
     }
 
     private fun refresh() {
-        mark(permBtn, runtimePerms().all { granted(it) }, "Allow permissions", "Permissions allowed")
-        mark(accBtn, RamboAccessibility.isEnabled(this), "Turn on Accessibility (WhatsApp auto-send)", "Accessibility on")
-        mark(overlayBtn, Settings.canDrawOverlays(this), "Allow \"Display over other apps\"", "Display over apps allowed")
-        val pm = getSystemService(PowerManager::class.java)
-        mark(batteryBtn, pm.isIgnoringBatteryOptimizations(packageName), "Don't let battery saver kill Rambo", "Battery saver won't kill Rambo")
-        val exactOk = Build.VERSION.SDK_INT < 31 || getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
-        mark(exactBtn, exactOk, "Allow exact reminders", "Exact reminders allowed")
-        wakeBtn.text = if (WakeWordService.instance != null) "🟢  Listening for \"Oye Rambo\" (tap to stop)"
-        else "Start \"Oye Rambo\" listening"
+        val on = WakeWordService.instance != null
+        Ui.setPill(this, pill, on)
+        ignoreSwitch = true
+        wakeSwitch.isChecked = on
+        ignoreSwitch = false
+        wakeSub.text = if (on) "Listening for “Oye Rambo”" else "Off — turn on to use hands-free"
+
+        var done = 0
+        setup.forEach { item ->
+            val ok = try { item.done() } catch (e: Exception) { false }
+            if (ok) done++
+            val s = item.status ?: return@forEach
+            s.removeAllViews()
+            if (ok) {
+                s.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.RED) }
+                s.addView(Ui.icon(this, R.drawable.ic_check, Color.WHITE, 16),
+                    FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
+            } else {
+                s.background = null
+                s.addView(Ui.icon(this, R.drawable.ic_chevron, Ui.MUTED, 22),
+                    FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            }
+        }
+        setupCount.text = "$done / ${setup.size} DONE"
+        setupCount.setTextColor(if (done == setup.size) Ui.RED else Ui.MUTED)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
