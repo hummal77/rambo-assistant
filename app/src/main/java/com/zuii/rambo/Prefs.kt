@@ -21,4 +21,16 @@ object Prefs {
     fun countryCode(c: Context) = get(c, "cc", "92").filter { it.isDigit() }.ifBlank { "92" }
     fun wakeEnabled(c: Context) = getBool(c, "wake", false)
     fun setWakeEnabled(c: Context, v: Boolean) = putBool(c, "wake", v)
+
+    /** TTS voice name chosen in settings ("" = pick the best Hindi/Urdu voice automatically). */
+    fun voice(c: Context) = get(c, "voice", "")
+    /** Rambo talks as a girl by default (feminine Urdu verbs: "kar rahi hun"). */
+    fun isGirl(c: Context) = get(c, "gender", "girl") == "girl"
+}
+
+/** Urdu verbs change with gender: "kar raha hun" (boy) vs "kar rahi hun" (girl). */
+object G {
+    fun raha(c: Context) = if (Prefs.isGirl(c)) "rahi" else "raha"
+    fun dunga(c: Context) = if (Prefs.isGirl(c)) "dungi" else "dunga"
+    fun sakta(c: Context) = if (Prefs.isGirl(c)) "sakti" else "sakta"
 }

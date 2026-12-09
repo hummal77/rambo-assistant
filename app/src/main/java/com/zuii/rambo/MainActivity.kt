@@ -40,6 +40,9 @@ class MainActivity : Activity() {
     private lateinit var testEt: EditText
     private lateinit var langSp: Spinner
     private lateinit var musicSp: Spinner
+    private lateinit var genderSp: Spinner
+    private lateinit var voiceSp: Spinner
+    private var voiceOpts: List<VoiceOption> = emptyList()
     private lateinit var permBtn: Button
     private lateinit var accBtn: Button
     private lateinit var overlayBtn: Button
@@ -52,6 +55,10 @@ class MainActivity : Activity() {
         "ur-PK" to "Urdu (Pakistan)",
         "hi-IN" to "Hindi",
         "en-US" to "English only"
+    )
+    private val genders = listOf(
+        "girl" to "Girl (larki ki awaz)",
+        "boy" to "Boy (larke ki tarah baat kare)"
     )
     private val musics = listOf(
         "youtube" to "YouTube",
@@ -83,6 +90,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        if (voiceOpts.isEmpty()) loadVoices()
     }
 
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
@@ -173,6 +181,12 @@ class MainActivity : Activity() {
         langSp = spinner(langs, Prefs.lang(this))
         text("Play songs on", 12f)
         musicSp = spinner(musics, Prefs.musicApp(this))
+        text("Rambo talks as a", 12f)
+        genderSp = spinner(genders, Prefs.get(this, "gender", "girl"))
+        text("Rambo's voice (try each with Test voice, \"natural, online\" ones sound most real)", 12f)
+        voiceSp = spinner(listOf("" to "Loading voices..."), "")
+        button("Test voice") { testVoice() }
+        text("No Hindi/Urdu voices? Phone Settings > search \"Text-to-speech\" > Preferred engine: Speech Services by Google > \u2699 > Install voice data > Hindi (and Urdu).", 12f, "#9CA3AF")
         text("AI model (leave as is unless it stops working)", 12f)
         modelEt = input(Prefs.DEFAULT_MODEL, Prefs.model(this))
         button("Save settings", primary = true) {
@@ -239,6 +253,45 @@ class MainActivity : Activity() {
         Prefs.put(this, "model", modelEt.text.toString().trim().ifBlank { Prefs.DEFAULT_MODEL })
         Prefs.put(this, "lang", langs[langSp.selectedItemPosition.coerceIn(0, langs.size - 1)].first)
         Prefs.put(this, "music", musics[musicSp.selectedItemPosition.coerceIn(0, musics.size - 1)].first)
+        Prefs.put(this, "gender", genders[genderSp.selectedItemPosition.coerceIn(0, genders.size - 1)].first)
+        val vi = voiceSp.selectedItemPosition
+        if (voiceOpts.isNotEmpty() && vi in voiceOpts.indices) {
+            Prefs.put(this, "voice", voiceOpts[vi].name)
+        }
+        Speaker.applyVoice()
+    }
+
+    private fun loadVoices(tries: Int = 0) {
+        if (!Speaker.isReady()) {
+            if (tries < 20) main.postDelayed({ loadVoices(tries + 1) }, 500)
+            return
+        }
+        voiceOpts = Speaker.voiceOptions()
+        val labels = if (voiceOpts.isEmpty()) listOf("Default voice") else voiceOpts.map { it.label }
+        val ad = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, labels) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                super.getView(position, convertView, parent).also { (it as? TextView)?.setTextColor(Color.WHITE) }
+        }
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        voiceSp.adapter = ad
+        val saved = Prefs.voice(this)
+        var idx = voiceOpts.indexOfFirst { it.name == saved }
+        if (idx < 0) idx = 0   // list is sorted best-first, so 0 = most natural Hindi/Urdu voice
+        voiceSp.setSelection(idx)
+    }
+
+    private fun testVoice() {
+        save()
+        val name = Prefs.userName(this)
+        val girl = Prefs.isGirl(this)
+        val line = when (Speaker.lang) {
+            "hi" -> if (girl) "अस्सलाम ओ अलैकुम $name! मैं रैम्बो हूँ। बताइए, आज मैं आपकी क्या मदद कर सकती हूँ?"
+                    else "अस्सलाम ओ अलैकुम $name! मैं रैम्बो हूँ। बताइए, आज मैं आपकी क्या मदद कर सकता हूँ?"
+            "ur" -> if (girl) "السلام علیکم $name! میں ریمبو ہوں۔ بتائیے، آج میں آپ کی کیا مدد کر سکتی ہوں؟"
+                    else "السلام علیکم $name! میں ریمبو ہوں۔ بتائیے، آج میں آپ کی کیا مدد کر سکتا ہوں؟"
+            else -> "Assalam o Alaikum $name! Main Rambo hun. Batao, aaj main aap ki kya madad kar ${G.sakta(this)} hun?"
+        }
+        Speaker.speak(line)
     }
 
     private fun toggleWake() {

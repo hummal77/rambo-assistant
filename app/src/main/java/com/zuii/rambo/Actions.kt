@@ -11,9 +11,10 @@ import android.provider.AlarmClock
 
 /** What happened after doing a command. */
 data class Result(
-    val reply: String,
+    val reply: String,                 // shown on screen (Roman Urdu)
     val launched: Boolean = false,     // another app was opened
-    val listenAgain: Boolean = false   // Rambo asked a question
+    val listenAgain: Boolean = false,  // Rambo asked a question
+    val speak: String? = null          // what the voice reads (Hindi/Urdu script for a natural accent)
 )
 
 /** Turns a Command into a real action on the phone. */
@@ -25,7 +26,15 @@ object Actions {
     }
 
     fun execute(a: Activity, cmd: Command): Result {
+        val r = perform(a, cmd)
+        // If we kept the AI's own reply, also use its Hindi/Urdu-script version for the voice.
+        val sp = cmd.s("speak")
+        return if (sp.isNotBlank() && r.reply == cmd.reply) r.copy(speak = sp) else r
+    }
+
+    private fun perform(a: Activity, cmd: Command): Result {
         val reply = cmd.reply
+        val raha = G.raha(a)
         return try {
             when (cmd.action) {
                 "set_alarm" -> alarm(a, cmd)
@@ -33,11 +42,11 @@ object Actions {
                 "set_reminder" -> Reminders.fromCommand(a, cmd)
                 "play_music" -> {
                     Music.play(a, cmd)
-                    Result(reply.ifBlank { "Chala raha hun." }, launched = true)
+                    Result(reply.ifBlank { "Chala $raha hun." }, launched = true)
                 }
                 "open_app" -> openApp(a, cmd)
-                "whatsapp_message" -> WhatsApp.send(a, cmd.s("contact"), cmd.s("message"))
-                "call" -> call(a, cmd.s("contact"))
+                "whatsapp_message" -> WhatsApp.send(a, cmd.s("contact"), cmd.s("message"), reply)
+                "call" -> call(a, cmd)
                 "flashlight" -> Device.torch(a, cmd.s("state") != "off")
                 "volume" -> Device.volume(a, cmd.s("state"), cmd.i("level", -1), reply)
                 "stop" -> {
@@ -91,17 +100,18 @@ object Actions {
         val name = cmd.s("app")
         val app = Apps.find(a, name) ?: return Result("$name app phone mein nahi mili.")
         a.startActivity(app.intent)
-        return Result(cmd.reply.ifBlank { "${app.label} khol raha hun." }, launched = true)
+        return Result(cmd.reply.ifBlank { "${app.label} khol ${G.raha(a)} hun." }, launched = true)
     }
 
-    private fun call(a: Activity, contact: String): Result {
+    private fun call(a: Activity, cmd: Command): Result {
+        val contact = cmd.s("contact")
         if (contact.isBlank()) return Result("Kis ko call karun?", listenAgain = true)
         val p = Contacts.find(a, contact) ?: return Result("$contact naam ka contact nahi mila.")
         val canCall = a.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
         val i = Intent(if (canCall) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(p.number)}"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         a.startActivity(i)
-        return Result("${p.name} ko call kar raha hun.", launched = true)
+        return Result(cmd.reply.ifBlank { "${p.name} ko call kar ${G.raha(a)} hun." }, launched = true)
     }
 
     fun isInstalled(c: Context, pkg: String): Boolean = try {

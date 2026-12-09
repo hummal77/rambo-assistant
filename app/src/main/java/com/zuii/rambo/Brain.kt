@@ -36,10 +36,11 @@ object Brain {
         val key = Prefs.apiKey(c)
         if (key.isBlank()) {
             return LocalParser.parse(text)
-                ?: Command.say("Pehle Rambo app ki settings mein Gemini API key daal do, phir main sab kuch kar sakta hun.")
+                ?: Command.say("Pehle Rambo app ki settings mein Gemini API key daal do, phir main sab kuch kar ${G.sakta(c)} hun.")
         }
         val system = systemPrompt(c)
-        val models = listOf(Prefs.model(c), "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash")
+        // The model that worked last time goes first, so we don't waste time on models that fail.
+        val models = listOf(Prefs.get(c, "working_model"), Prefs.model(c), "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash")
             .filter { it.isNotBlank() }.distinct()
         var lastErr = ""
         for (m in models) {
@@ -47,6 +48,7 @@ object Brain {
                 val raw = callGemini(key, m, system, text)
                 val obj = extractJson(raw)
                 remember(text, obj.toString())
+                if (Prefs.get(c, "working_model") != m) Prefs.put(c, "working_model", m)
                 return Command(obj)
             } catch (e: HttpError) {
                 val b = e.body
@@ -54,10 +56,11 @@ object Brain {
                     return Command.say("Gemini API key galat lag rahi hai. Rambo app mein key check karo.")
                 }
                 lastErr = "HTTP ${e.code}"
+                if (Prefs.get(c, "working_model") == m) Prefs.put(c, "working_model", "")
                 // 404 = model name not available, 429 = free limit hit, 5xx = busy -> try next model
             } catch (e: IOException) {
                 return LocalParser.parse(text)
-                    ?: Command.say("Internet nahi chal raha. Simple kaam jaise alarm, torch, app kholna main phir bhi kar sakta hun.")
+                    ?: Command.say("Internet nahi chal raha. Simple kaam jaise alarm, torch, app kholna main phir bhi kar ${G.sakta(c)} hun.")
             } catch (e: Exception) {
                 lastErr = e.message ?: e.javaClass.simpleName
             }
@@ -77,6 +80,17 @@ object Brain {
         val tz = TimeZone.getDefault().id
         val where = Where.describe(c)
         val battery = try { Device.batteryPercent(c) } catch (e: Exception) { -1 }
+        val girl = Prefs.isGirl(c)
+        val gender = if (girl) {
+            "Rambo speaks as a GIRL: always use feminine Urdu verb forms for yourself (main kar rahi hun, laga deti hun, bata dungi, kar sakti hun)."
+        } else {
+            "Rambo speaks as a boy: use masculine Urdu verb forms for yourself (main kar raha hun, laga deta hun, bata dunga)."
+        }
+        val speakRule = when (Speaker.lang) {
+            "hi" -> "Also add \"speak\": the SAME reply written in Devanagari (Hindi script) so a Hindi voice can read it naturally. Use everyday Urdu/Hindustani words (not heavy Sanskrit Hindi). Keep English words and names as they are said, e.g. \"अलार्म\", \"WhatsApp\" -> \"व्हाट्सऐप\". Digits are fine."
+            "ur" -> "Also add \"speak\": the SAME reply written in Urdu script so an Urdu voice can read it naturally."
+            else -> ""
+        }
         return """
 You are Rambo, a smart, friendly voice assistant living on $name's Android phone (a cheap Jarvis).
 $name speaks Urdu/Hindi mixed with English. The text you get is a speech transcript and may be in Roman Urdu, Urdu script, Hindi (Devanagari) or English, with recognition mistakes. Understand all of them.
@@ -99,6 +113,8 @@ Actions:
 
 "reply" is what Rambo says out loud: short and natural (1-2 short sentences for actions, up to 4 for answers), in Roman Urdu mixed with simple English, Latin letters ONLY (no Urdu/Hindi script, no emojis, no markdown, no lists). Sometimes call him "$name". Write numbers as digits.
 For distance questions use his location below and give the approximate straight-line distance in km (and roughly how long by air if useful).
+$gender
+$speakRule
 Set "listen_again": true ONLY if you asked him a question and need his answer (e.g. missing time or missing message).
 
 Current local time: $now ($tz)
@@ -127,8 +143,8 @@ Phone battery: ${if (battery >= 0) "$battery%" else "unknown"}
         val conn = url.openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
-            conn.connectTimeout = 10000
-            conn.readTimeout = 30000
+            conn.connectTimeout = 7000
+            conn.readTimeout = 20000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             conn.setRequestProperty("x-goog-api-key", key)
@@ -202,7 +218,7 @@ object LocalParser {
         }
         if (Regex("\\b(play|chalao|bajao|sunao|lagao)\\b").containsMatchIn(t)) {
             val q = strip()
-            if (q.isNotBlank()) return Command(JSONObject().put("action", "play_music").put("query", q).put("reply", "Chala raha hun $q"))
+            if (q.isNotBlank()) return Command(JSONObject().put("action", "play_music").put("query", q).put("reply", ""))
         }
         return null
     }

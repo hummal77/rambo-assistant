@@ -43,8 +43,19 @@ object Device {
 
 /** Rough location so Rambo can answer "Germany yahan se kitni door hai?". */
 object Where {
-    @Suppress("DEPRECATION")
+    /** Fast: returns the saved place right away and refreshes it in the background (at most every 30 min). */
     fun describe(c: Context): String {
+        val cached = Prefs.get(c, "where", "")
+        val age = System.currentTimeMillis() - (Prefs.get(c, "where_at", "0").toLongOrNull() ?: 0L)
+        if (cached.isNotBlank()) {
+            if (age > 30 * 60 * 1000L) Thread { lookup(c.applicationContext) }.start()
+            return cached
+        }
+        return lookup(c)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun lookup(c: Context): String {
         val cached = Prefs.get(c, "where", "")
         if (c.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             return cached.ifBlank { "unknown (probably Pakistan)" }
@@ -64,6 +75,7 @@ object Where {
             } catch (_: Exception) {}
             val d = "$place (lat %.3f, lng %.3f)".format(Locale.US, loc.latitude, loc.longitude).trim()
             Prefs.put(c, "where", d)
+            Prefs.put(c, "where_at", System.currentTimeMillis().toString())
             return d
         } catch (e: Exception) {
             return cached.ifBlank { "unknown (probably Pakistan)" }

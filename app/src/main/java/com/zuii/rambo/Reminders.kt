@@ -38,7 +38,7 @@ object Reminders {
         if (at < 0) return Result("Kab yaad dilaun?", listenAgain = true)
         if (at < now) return Result("Woh time to guzar chuka hai. Dobara time batao.", listenAgain = true)
         schedule(c, at, text)
-        return Result(cmd.reply.ifBlank { "Theek hai, yaad dila dunga." })
+        return Result(cmd.reply.ifBlank { "Theek hai, yaad dila ${G.dunga(c)}." })
     }
 
     fun schedule(c: Context, at: Long, text: String) {

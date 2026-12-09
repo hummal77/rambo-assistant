@@ -70,6 +70,11 @@ These phones kill background apps aggressively. In Settings → Apps → Rambo:
 - **Settings → Apps → Default apps → Digital assistant app → Rambo**: holding the home button then opens Rambo.
 - After a phone restart, tap the "Rambo is sleeping" notification once (Android doesn't let the mic start by itself after boot).
 
+## Voice
+- **Rambo talks as a:** Girl (default) or Boy. This changes the Urdu grammar too ("kar rahi hun" / "kar raha hun").
+- **Rambo's voice:** pick one and press **Test voice**. The *"Hindi/Urdu … natural, online"* voices sound the most human. Rambo writes its replies in Hindi/Urdu script for these voices, so the accent sounds local instead of robotic.
+- No Hindi/Urdu voices in the list? Phone Settings → search *Text-to-speech* → engine **Speech Services by Google** → ⚙ → **Install voice data** → Hindi (and Urdu).
+
 ## Tips & limits
 - Say **"Oye Rambo"**, pause for the beep, *then* speak. One breath doesn't work.
 - The wake word uses a small offline English model, so say "Rambo" clearly. A quiet room helps.

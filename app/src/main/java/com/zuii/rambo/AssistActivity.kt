@@ -153,6 +153,9 @@ class AssistActivity : Activity() {
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            // Stop listening sooner after you finish speaking
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
         heard.text = ""
         replyView.text = ""
         status.text = "Haan ${Prefs.userName(this)}, bolo..."
@@ -175,7 +178,7 @@ class AssistActivity : Activity() {
 
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
-            status.text = "Sun raha hun..."
+            status.text = "Sun ${G.raha(this@AssistActivity)} hun..."
         }
         override fun onBeginningOfSpeech() {}
         override fun onRmsChanged(rmsdB: Float) {
@@ -217,26 +220,31 @@ class AssistActivity : Activity() {
     private fun handle(text: String) {
         busy = true
         heard.text = "“$text”"
-        status.text = "Soch raha hun..."
+        status.text = "Soch ${G.raha(this)} hun..."
         val app = applicationContext
+        val t0 = System.currentTimeMillis()
         Thread {
-            val cmd = try {
+            // Short, simple commands (torch, timer, "YouTube kholo") run instantly without the internet.
+            val words = text.trim().split(Regex("\\s+")).size
+            val quick = if (words <= 5) LocalParser.parse(text) else null
+            val cmd = quick ?: try {
                 Brain.think(app, text)
             } catch (e: Exception) {
                 Command.say("Masla aa gaya: ${e.message}")
             }
             try { Actions.prepare(app, cmd) } catch (_: Exception) {}
-            main.post { finishCommand(cmd) }
+            val ms = System.currentTimeMillis() - t0
+            main.post { finishCommand(cmd, ms) }
         }.start()
     }
 
-    private fun finishCommand(cmd: Command) {
+    private fun finishCommand(cmd: Command, ms: Long) {
         if (isFinishing || isDestroyed) return
         val res = Actions.execute(this, cmd)
-        status.text = ""
+        status.text = "\u26A1 %.1fs".format(ms / 1000.0)
         replyView.text = res.reply
         busy = false
-        Speaker.speak(res.reply) {
+        Speaker.speak(res.speak ?: res.reply) {
             if (res.listenAgain && !res.launched && !closing) listen()
             else if (!res.launched) close()
         }

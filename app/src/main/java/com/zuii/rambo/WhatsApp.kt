@@ -6,7 +6,7 @@ import android.net.Uri
 
 /** "Billa ko msg bhejo k main aaj nahi aa raha" -> opens Billa's chat, types it, presses Send. */
 object WhatsApp {
-    fun send(a: Activity, contact: String, message: String): Result {
+    fun send(a: Activity, contact: String, message: String, aiReply: String = ""): Result {
         if (contact.isBlank()) return Result("Kis ko message bhejun?", listenAgain = true)
         if (message.isBlank()) return Result("$contact ko kya likhun?", listenAgain = true)
 
@@ -25,7 +25,7 @@ object WhatsApp {
         a.startActivity(intent)
 
         return if (auto) {
-            Result("${p.name} ko bhej diya: $message", launched = true)
+            Result(aiReply.ifBlank { "${p.name} ko bhej diya: $message" }, launched = true)
         } else {
             Result("${p.name} ki chat khol di, message likh diya hai. Bas Send daba do.", launched = true)
         }

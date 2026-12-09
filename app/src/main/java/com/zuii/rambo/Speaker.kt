@@ -5,29 +5,40 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-/** Rambo's voice (Android text-to-speech). */
+/** A voice the user can pick in settings. */
+data class VoiceOption(val name: String, val label: String, val lang: String)
+
+/** Rambo's voice (Android / Google text-to-speech). */
 object Speaker {
     private var tts: TextToSpeech? = null
+    private var app: Context? = null
     @Volatile private var ready = false
     @Volatile private var failed = false
+    @Volatile var lang: String = "en"   // language of the active voice: "hi", "ur" or "en"
+        private set
     private val pending = mutableListOf<Pair<String, (() -> Unit)?>>()
     private val callbacks = ConcurrentHashMap<String, () -> Unit>()
     private val main = Handler(Looper.getMainLooper())
 
+    // Google's most natural Hindi/Urdu voices first (the "-network" ones are the real-sounding ones).
+    private val preferred = listOf(
+        "hi-in-x-hia-network", "hi-in-x-hic-network", "hi-in-x-hia-local", "hi-in-x-hic-local",
+        "ur-pk-x-cfn-network", "ur-pk-x-urm-network"
+    )
+
+    fun isReady() = ready
+
     fun init(c: Context) {
         if (tts != null) return
+        app = c.applicationContext
         tts = TextToSpeech(c.applicationContext) { status ->
             val engine = tts
             if (status == TextToSpeech.SUCCESS && engine != null) {
-                val r = engine.setLanguage(Locale("en", "IN"))
-                if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    engine.setLanguage(Locale.US)
-                }
-                engine.setSpeechRate(1.05f)
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
                     override fun onDone(utteranceId: String?) = fire(utteranceId)
@@ -36,6 +47,7 @@ object Speaker {
                     override fun onError(utteranceId: String?, errorCode: Int) = fire(utteranceId)
                 })
                 ready = true
+                applyVoice()
             } else {
                 failed = true
             }
@@ -43,6 +55,63 @@ object Speaker {
             queued.forEach { speak(it.first, it.second) }
         }
     }
+
+    private fun usable(v: Voice): Boolean =
+        !v.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+
+    private fun allVoices(): List<Voice> = try {
+        tts?.voices?.filter { usable(it) } ?: emptyList()
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    /** Picks the voice saved in settings, or the best natural Hindi/Urdu voice. */
+    fun applyVoice() {
+        val engine = tts ?: return
+        val c = app ?: return
+        if (!ready) return
+        val voices = allVoices()
+        val wanted = Prefs.voice(c)
+        val chosen: Voice? =
+            voices.firstOrNull { it.name == wanted }
+                ?: preferred.firstNotNullOfOrNull { n -> voices.firstOrNull { it.name.equals(n, true) } }
+                ?: voices.filter { it.locale.language == "hi" }.maxByOrNull { score(it) }
+                ?: voices.filter { it.locale.language == "ur" }.maxByOrNull { score(it) }
+        try {
+            if (chosen != null) {
+                engine.voice = chosen
+                lang = chosen.locale.language
+            } else {
+                val r = engine.setLanguage(Locale("en", "IN"))
+                if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) engine.setLanguage(Locale.US)
+                lang = "en"
+            }
+        } catch (_: Exception) {}
+        engine.setSpeechRate(1.0f)
+        engine.setPitch(1.0f)
+    }
+
+    private fun score(v: Voice): Int =
+        v.quality + (if (v.isNetworkConnectionRequired) 1000 else 0) + (if (v.name.contains("network")) 500 else 0)
+
+    /** Voices to show in settings: Hindi, Urdu and Indian English. */
+    fun voiceOptions(): List<VoiceOption> {
+        val langName = mapOf("hi" to "Hindi/Urdu", "ur" to "Urdu", "en" to "English (India)")
+        val list = allVoices().filter {
+            it.locale.language == "hi" || it.locale.language == "ur" ||
+                (it.locale.language == "en" && it.locale.country == "IN")
+        }.sortedWith(compareBy({ order(it.locale.language) }, { -score(it) }, { it.name }))
+        val counters = HashMap<String, Int>()
+        return list.map { v ->
+            val l = v.locale.language
+            val n = (counters[l] ?: 0) + 1
+            counters[l] = n
+            val kind = if (v.isNetworkConnectionRequired || v.name.contains("network")) "natural, online" else "offline"
+            VoiceOption(v.name, "${langName[l] ?: l} voice $n ($kind)", l)
+        }
+    }
+
+    private fun order(l: String) = when (l) { "hi" -> 0; "ur" -> 1; else -> 2 }
 
     private fun fire(id: String?) {
         if (id == null) return

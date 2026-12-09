@@ -214,7 +214,7 @@ class WakeWordService : Service() {
 object ModelInstaller {
     fun ensure(c: Context): File {
         val dir = File(c.filesDir, "vosk-model")
-        val marker = File(dir, ".installed-v${BuildConfig.VERSION_CODE}")
+        val marker = File(dir, ".installed-small-en-us-0.15")
         if (marker.exists()) return dir
         dir.deleteRecursively()
         val top = c.assets.list("vosk-model")
