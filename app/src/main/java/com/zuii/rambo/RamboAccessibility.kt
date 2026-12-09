@@ -88,6 +88,14 @@ class RamboAccessibility : AccessibilityService() {
     // ---------------------------------------------------------------- floating bubble
     private var bubble: View? = null
 
+    /** Re-creates the bubble (e.g. after changing theme or avatar). */
+    fun resetBubble() {
+        bubble?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
+        bubble = null
+        Ui.applyTheme(this)
+        updateBubble()
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     fun updateBubble() {
         val wm = getSystemService(WindowManager::class.java)

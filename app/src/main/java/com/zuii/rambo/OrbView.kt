@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -13,6 +14,7 @@ import android.view.View
 import android.view.animation.LinearInterpolator
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.min
 import kotlin.math.sin
 
@@ -57,6 +59,15 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
 
     /** The face is used for the main Rambo core (mic icon) when the avatar setting is "face". */
     private val face: Boolean = iconRes == R.drawable.ic_mic && Prefs.get(context, "avatar", "face") == "face"
+
+    /** Your own photo, animated (avatar setting "photo"). */
+    private val photo: AvatarData? =
+        if (iconRes == R.drawable.ic_mic && Prefs.get(context, "avatar", "face") == "photo") Avatar.load(context) else null
+    private val photoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val clip = Path()
+    private val MESH = 24
+    private val verts = FloatArray((MESH + 1) * (MESH + 1) * 2)
+    private val shade = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private val clock = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 1000
@@ -139,8 +150,115 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
         )
         canvas.drawCircle(cx, cy, r, core)
 
-        // 4. face or icon
-        if (face) drawFace(canvas, cx, cy, r) else drawIcon(canvas, cx, cy, r)
+        // 4. photo, face or icon
+        val ph = photo
+        when {
+            ph != null -> drawPhoto(canvas, ph, cx, cy, r)
+            face -> drawFace(canvas, cx, cy, r)
+            else -> drawIcon(canvas, cx, cy, r)
+        }
+    }
+
+    // ------------------------------------------------------------------ photo avatar
+    private fun blinkAmount(): Float {
+        if (blinkStart < 0 && t > nextBlink) blinkStart = t
+        if (blinkStart < 0) return 0f
+        val b = (t - blinkStart) / 0.18f
+        if (b >= 1f) {
+            blinkStart = -1f
+            nextBlink = t + 2.4f + abs(sin(t * 7.3f)) * 3.2f
+            return 0f
+        }
+        return if (b < 0.5f) b * 2f else (1f - b) * 2f
+    }
+
+    private fun drawPhoto(canvas: Canvas, a: AvatarData, cx: Float, cy: Float, r0: Float) {
+        // a little bounce when happy, droop when sad
+        val r = when (mode) {
+            Mode.HAPPY -> r0 * (1.04f + 0.03f * sin(t * 18f))
+            else -> r0
+        }
+        val sway = when (mode) {
+            Mode.THINKING -> 5f + 1.2f * sin(t * 1.4f)            // head tilt: "hmm"
+            Mode.SAD -> -4f
+            Mode.SPEAKING -> 1.3f * sin(t * 5.5f)                 // small nods while talking
+            Mode.LISTENING -> 0.6f * sin(t * 2f)
+            else -> 1.6f * sin(t * 0.8f)
+        }
+        val blink = if (a.warp) blinkAmount() else 0f
+        val talk = if (mode == Mode.SPEAKING) (abs(sin(t * 11f)) * 0.6f + abs(sin(t * 7.3f + 1f)) * 0.4f) else 0f
+        val jaw = talk * a.eyeD * 0.32f      // how far the chin moves (0..1 space)
+        val left = cx - r
+        val top = cy - r
+        val size = r * 2
+
+        // mesh: every point of the photo -> screen, with eyes squeezed for blinks and the jaw pulled for talking
+        var k = 0
+        val sx = a.eyeD * 0.42f
+        val sy = a.eyeD * 0.26f
+        for (j in 0..MESH) {
+            for (i in 0..MESH) {
+                val u = i.toFloat() / MESH
+                val v = j.toFloat() / MESH
+                var dy = 0f
+                if (a.warp) {
+                    if (blink > 0f) {
+                        for ((ex, ey) in listOf(a.lx to a.ly, a.rx to a.ry)) {
+                            val f = exp(-((u - ex) * (u - ex) / (sx * sx) + (v - ey) * (v - ey) / (sy * sy)))
+                            dy += (ey - v) * 0.9f * blink * f
+                        }
+                    }
+                    if (jaw > 0f && v > a.my - a.eyeD * 0.08f) {
+                        val hx = (u - a.mx) / (a.eyeD * 0.95f)
+                        val below = (v - (a.my - a.eyeD * 0.08f)) / (a.eyeD * 1.1f)
+                        val f = exp(-hx * hx) * exp(-maxOf(0f, below - 0.6f) * maxOf(0f, below - 0.6f) * 4f)
+                        dy += jaw * f * minOf(1f, below * 3f)
+                    }
+                }
+                verts[k++] = left + u * size
+                verts[k++] = top + (v + dy) * size
+            }
+        }
+
+        canvas.save()
+        clip.reset()
+        clip.addCircle(cx, cy, r, Path.Direction.CW)
+        canvas.clipPath(clip)
+        canvas.rotate(sway, cx, cy + r * 0.6f)
+        canvas.drawBitmapMesh(a.bmp, MESH, MESH, verts, 0, null, 0, photoPaint)
+        // dark mouth opening while talking
+        if (a.warp && talk > 0.15f) {
+            shade.color = Color.argb((110 * talk).toInt(), 20, 0, 0)
+            val mw = a.eyeD * size * 0.42f
+            val mh = jaw * size * 0.9f
+            val mx = left + a.mx * size
+            val my = top + (a.my + a.eyeD * 0.02f) * size
+            canvas.drawOval(RectF(mx - mw / 2, my - mh / 2, mx + mw / 2, my + mh / 2 + jaw * size * 0.3f), shade)
+        }
+        canvas.restore()
+
+        // theme-coloured rim light + vignette so the photo blends into the core
+        shade.color = Color.WHITE
+        shade.shader = RadialGradient(cx, cy, r, intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Ui.alpha(Ui.mix(Ui.RED, Color.BLACK, 0.4f), 190)),
+            floatArrayOf(0f, 0.72f, 1f), Shader.TileMode.CLAMP)
+        canvas.drawCircle(cx, cy, r, shade)
+        shade.shader = null
+        ring.strokeWidth = r * 0.045f
+        ring.color = when (mode) {
+            Mode.HAPPY -> Color.WHITE
+            Mode.LISTENING -> Ui.alpha(Ui.mix(Ui.RED, Color.WHITE, 0.25f), (170 + 85 * level).toInt().coerceAtMost(255))
+            else -> Ui.alpha(Ui.RED, 210)
+        }
+        canvas.drawCircle(cx, cy, r, ring)
+
+        // thinking dots orbiting the head
+        if (mode == Mode.THINKING) {
+            eye.color = Color.WHITE
+            for (i in 0 until 3) {
+                val ang = t * 3f + i * 2.09f
+                canvas.drawCircle(cx + cos(ang) * r * 1.12f, cy + sin(ang) * r * 1.12f, r * 0.05f, eye)
+            }
+        }
     }
 
     private fun drawIcon(canvas: Canvas, cx: Float, cy: Float, r: Float) {

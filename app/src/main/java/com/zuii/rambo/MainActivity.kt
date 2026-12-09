@@ -1155,7 +1155,7 @@ class MainActivity : Activity() {
                     if (!sel) {
                         save()
                         Prefs.put(this@MainActivity, "theme", id)
-                        RamboAccessibility.instance?.let { Ui.applyTheme(it) }
+                        RamboAccessibility.instance?.resetBubble()
                         recreate()
                     }
                 }
@@ -1164,8 +1164,18 @@ class MainActivity : Activity() {
         }
         card.addView(row)
         card.addView(Ui.text(this, "Rambo\u2019s look", 13f, Ui.MUTED, Ui.MEDIUM).apply { setPadding(0, dp(16), 0, dp(10)) })
-        card.addView(Ui.segmented(this, listOf("face" to "Animated face", "core" to "Glowing core"),
-            Prefs.get(this, "avatar", "face")) { Prefs.put(this, "avatar", it); save(); recreate() })
+        card.addView(Ui.segmented(this, listOf("face" to "Face", "photo" to "My photo", "core" to "Core"),
+            Prefs.get(this, "avatar", "face")) {
+            if (it == "photo" && !Avatar.has(this)) {
+                pickAvatar()
+            } else {
+                Prefs.put(this, "avatar", it); save(); recreate()
+            }
+        })
+        card.addView(Ui.ghostButton(this, "\uD83D\uDCF7  Choose Rambo\u2019s photo") { pickAvatar() },
+            Ui.lp().apply { topMargin = dp(10) })
+        card.addView(Ui.text(this, "Ek saaf, seedhi photo chuno jis mein chehra saamne ho. Rambo us ki aankhen jhapkayega aur bolte waqt munh hilayega. Photo sirf phone pe rehti hai.",
+            12f, Ui.DIM).apply { setPadding(dp(4), dp(8), dp(4), 0) })
         card.addView(Ui.text(this, "Rambo\u2019s personality", 13f, Ui.MUTED, Ui.MEDIUM).apply { setPadding(0, dp(16), 0, dp(10)) })
         card.addView(Ui.segmented(this, listOf("dost" to "Dost", "serious" to "Serious", "funny" to "Funny", "motivational" to "Coach"),
             Prefs.persona(this)) { Prefs.put(this, "persona", it) })
@@ -1439,6 +1449,41 @@ class MainActivity : Activity() {
             WakeWordService.start(this)
         }
         main.postDelayed({ refreshHome() }, 700)
+    }
+
+    private fun pickAvatar() {
+        try {
+            startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 77)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Gallery nahi khuli", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 77 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        Toast.makeText(this, "Chehra dhoond raha hun\u2026", Toast.LENGTH_SHORT).show()
+        val app = applicationContext
+        Thread {
+            val res = try { if (Avatar.setFromUri(app, uri)) "ok" else "noface" } catch (e: Exception) { "err" }
+            main.post {
+                if (isFinishing) return@post
+                when (res) {
+                    "ok" -> Toast.makeText(this, "Chehra mil gaya! Rambo ab aap ki photo hai \uD83D\uDE0E", Toast.LENGTH_LONG).show()
+                    "noface" -> Toast.makeText(this, "Chehra saaf nahi mila: photo lag gayi, lekin aankhen/munh nahi hilenge. Seedhi photo try karo.", Toast.LENGTH_LONG).show()
+                    else -> {
+                        Toast.makeText(this, "Photo load nahi hui", Toast.LENGTH_SHORT).show()
+                        return@post
+                    }
+                }
+                save()
+                Prefs.put(this, "avatar", "photo")
+                RamboAccessibility.instance?.resetBubble()
+                recreate()
+            }
+        }.start()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
