@@ -29,6 +29,14 @@ A personal voice assistant for Android. Say **"Oye Rambo"**, wait for the beep, 
 | "Yaad rakho chabi drawer mein hai", "To-do mein likho..." | Rambo's memory and your to-do list (Brain tab) |
 | "Aaj ka din kaisa hai?" | Morning briefing |
 
+### New in v3.0
+- **Rambo Vision**: "Yeh kya hai?" (camera), "Meri screen samjhao" (screenshot), homework solver, photo translate
+- **Calls**: "Billa ki call aa rahi hai" + say "Utha lo" / "Kaat do"
+- **Busy / driving auto-reply** on WhatsApp, **share my location**, **SOS** to emergency contacts
+- **Routines**: Good night, Good morning, Driving + your own routines
+- **Kharche** tracker, **Calendar** events, **personalities** (Dost / Serious / Funny / Coach), **translator mode**
+- **Chat tab**, **floating bubble**, **5 themes**, **app lock**
+
 Plus: conversation mode, message announcements, battery alerts, Groq backup brain, a home-screen widget and a Quick Settings tile.
 
 **Cost: Rs 0.** The wake word runs offline on the phone (Vosk), speech uses Android's built-in recognizer, and the brain is Google's free Gemini API tier.

@@ -26,9 +26,36 @@ object Ui {
     val SURFACE = Color.parseColor("#131316")
     val SURFACE2 = Color.parseColor("#1C1C21")
     val STROKE = Color.parseColor("#26262D")
-    val RED = Color.parseColor("#FF2E3E")
-    val RED_DARK = Color.parseColor("#B3121F")
-    val RED_SOFT = Color.parseColor("#2A0E12")
+    // Accent colours: "RED" is the theme colour (red by default, can be blue / gold / violet / emerald).
+    var RED = Color.parseColor("#FF2E3E")
+    var RED_DARK = Color.parseColor("#B3121F")
+    var RED_SOFT = Color.parseColor("#2A0E12")
+    var HERO_TOP = Color.parseColor("#3D0A12")
+    var HERO_MID = Color.parseColor("#17080A")
+    var EDGE = Color.parseColor("#3A1A1F")
+
+    val THEMES = listOf(
+        "crimson" to "#FF2E3E", "ocean" to "#2E8BFF", "gold" to "#FFB020", "violet" to "#9B5CFF", "emerald" to "#12D98A"
+    )
+
+    fun mix(a: Int, b: Int, t: Float): Int = Color.rgb(
+        (Color.red(a) + (Color.red(b) - Color.red(a)) * t).toInt(),
+        (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(),
+        (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt()
+    )
+
+    fun alpha(c: Int, a: Int) = Color.argb(a, Color.red(c), Color.green(c), Color.blue(c))
+
+    /** Call once in each screen's onCreate: picks the colours of the chosen theme. */
+    fun applyTheme(c: Context) {
+        val hex = THEMES.firstOrNull { it.first == Prefs.theme(c) }?.second ?: "#FF2E3E"
+        RED = Color.parseColor(hex)
+        RED_DARK = mix(RED, Color.BLACK, 0.3f)
+        RED_SOFT = mix(RED, BG, 0.84f)
+        HERO_TOP = mix(RED, Color.BLACK, 0.76f)
+        HERO_MID = mix(RED, Color.BLACK, 0.9f)
+        EDGE = mix(RED, Color.BLACK, 0.78f)
+    }
     val TEXT = Color.parseColor("#F5F5F7")
     val MUTED = Color.parseColor("#9A9AA3")
     val DIM = Color.parseColor("#5E5E66")
@@ -51,7 +78,7 @@ object Ui {
     /** Adds a touch ripple on top of a background. */
     fun pressable(c: Context, bg: GradientDrawable, radiusDp: Int): RippleDrawable {
         val mask = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dpf(c, radiusDp.toFloat()) }
-        return RippleDrawable(ColorStateList.valueOf(Color.argb(50, 255, 46, 62)), bg, mask)
+        return RippleDrawable(ColorStateList.valueOf(alpha(RED, 50)), bg, mask)
     }
 
     fun text(c: Context, t: String, size: Float, color: Int = TEXT, face: Typeface = REGULAR, spacing: Float = 0f) =
@@ -104,7 +131,7 @@ object Ui {
     /** Big red pill button. */
     fun primaryButton(c: Context, t: String, onClick: () -> Unit): TextView = text(c, t, 16f, Color.WHITE, BOLD, 0.02f).apply {
         gravity = Gravity.CENTER
-        val g = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(RED, Color.parseColor("#E0142A"))).apply {
+        val g = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(RED, mix(RED, Color.BLACK, 0.15f))).apply {
             cornerRadius = dpf(c, 16f)
         }
         background = pressable(c, g, 16)
@@ -116,7 +143,7 @@ object Ui {
     /** Outlined secondary button. */
     fun ghostButton(c: Context, t: String, onClick: () -> Unit): TextView = text(c, t, 15f, RED, BOLD).apply {
         gravity = Gravity.CENTER
-        background = pressable(c, rounded(c, Color.TRANSPARENT, 14, Color.parseColor("#55FF2E3E")), 14)
+        background = pressable(c, rounded(c, Color.TRANSPARENT, 14, alpha(RED, 0x55)), 14)
         setOnClickListener { onClick() }
         minHeight = dp(c, 50)
     }

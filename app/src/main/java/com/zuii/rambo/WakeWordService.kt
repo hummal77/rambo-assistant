@@ -81,6 +81,7 @@ class WakeWordService : Service() {
         }
         instance = this
         try { registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) } catch (_: Exception) {}
+        try { registerReceiver(calls, IntentFilter("android.intent.action.PHONE_STATE")) } catch (_: Exception) {}
         updateNotif("Loading voice model (first time takes a few seconds)...")
         Thread {
             try {
@@ -293,8 +294,35 @@ class WakeWordService : Service() {
         }
     }
 
+    // Call announcer: "Billa ki call aa rahi hai" + pop-up with Utha lo / Kaat do
+    private var announcedCall = false
+    private val calls = object : BroadcastReceiver() {
+        @Suppress("DEPRECATION")
+        override fun onReceive(c: Context, i: Intent) {
+            val state = i.getStringExtra("state") ?: return
+            if (state == "RINGING") {
+                val number = i.getStringExtra("incoming_number") ?: return  // the 2nd broadcast has the number
+                if (announcedCall || !Prefs.callAnnounce(c)) return
+                announcedCall = true
+                val name = PhoneCtl.nameFor(c, number) ?: "Unknown number"
+                Speaker.say(c, "$name ki call aa rahi hai", null, true)
+                AssistActivity.callFrom = name
+                main.postDelayed({
+                    try {
+                        startActivity(Intent(c, AssistActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: Exception) {}
+                }, 1500)
+            } else {
+                announcedCall = false
+                AssistActivity.callFrom = null
+                AssistActivity.current?.callOver()
+            }
+        }
+    }
+
     override fun onDestroy() {
         try { unregisterReceiver(battery) } catch (_: Exception) {}
+        try { unregisterReceiver(calls) } catch (_: Exception) {}
         instance = null
         main.removeCallbacksAndMessages(null)
         stopListening()

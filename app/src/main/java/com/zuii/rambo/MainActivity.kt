@@ -185,6 +185,11 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------- app lock (fingerprint / screen lock)
     private var unlocked = false
 
+    @Suppress("DEPRECATION")
+    private fun allowDeviceCredential(b: android.hardware.biometrics.BiometricPrompt.Builder) {
+        b.setDeviceCredentialAllowed(true)
+    }
+
     private fun checkLock() {
         if (!Prefs.appLock(this) || unlocked || Build.VERSION.SDK_INT < 28) {
             lockView?.visibility = View.GONE
@@ -202,8 +207,7 @@ class MainActivity : Activity() {
                     android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
             )
         } else if (Build.VERSION.SDK_INT == 29) {
-            @Suppress("DEPRECATION")
-            b.setDeviceCredentialAllowed(true)
+            allowDeviceCredential(b)
         } else {
             b.setNegativeButton("Cancel", mainExecutor) { _, _ -> authing = false; finish() }
         }

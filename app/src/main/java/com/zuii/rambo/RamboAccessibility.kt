@@ -61,8 +61,8 @@ class RamboAccessibility : AccessibilityService() {
     fun captureScreen(app: Context, question: String) {
         if (Build.VERSION.SDK_INT < 30) return
         try {
-            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-                override fun onSuccess(result: ScreenshotResult) {
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
+                override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                     try {
                         val hw = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
                         val bmp = hw?.copy(Bitmap.Config.ARGB_8888, false)

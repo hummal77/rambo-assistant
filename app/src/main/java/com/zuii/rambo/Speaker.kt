@@ -50,8 +50,9 @@ object Speaker {
      * otherwise (or if it fails / credits run out) the phone's own voice.
      * display = Roman Urdu text, natural = same text in Hindi/Urdu script (may be null).
      */
-    fun say(c: Context, display: String, natural: String?, onDone: (() -> Unit)? = null) =
+    fun say(c: Context, display: String, natural: String?, onDone: (() -> Unit)? = null) {
         say(c, display, natural, false, onDone)
+    }
 
     /** phoneOnly = true: always use the free phone voice (for frequent things, to save ElevenLabs credits). */
     fun say(c: Context, display: String, natural: String?, phoneOnly: Boolean, onDone: (() -> Unit)? = null) {
