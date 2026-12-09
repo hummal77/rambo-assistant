@@ -17,6 +17,10 @@ import android.os.Looper
 import android.provider.CallLog
 import android.provider.Settings
 import android.view.KeyEvent
+import android.telecom.TelecomManager
+import android.telephony.SmsManager
+import android.provider.CalendarContract
+import android.provider.ContactsContract
 
 /** v2 phone controls: music keys, screenshot/lock, maps, settings panels, brightness, find-my-phone, missed calls. */
 object PhoneCtl {
@@ -191,5 +195,143 @@ object PhoneCtl {
         val name = to.ifBlank { MessageListener.lastSender }
         if (name.isBlank()) return Result("Kis ko reply karun?", listenAgain = true)
         return WhatsApp.send(a, name, text)
+    }
+
+    // ---------------------------------------------------------------- screen explain (Android 11+)
+    fun screenExplain(a: Activity, question: String): Result {
+        val svc = RamboAccessibility.instance
+            ?: return Result("Screen dekhne ke liye Settings mein Rambo helper (Accessibility) ON karo.")
+        if (Build.VERSION.SDK_INT < 30) return Result("Screen samajhna Android 11 ya naye phone pe chalta hai.")
+        val q = question.ifBlank { "Meri screen pe kya hai? Short mein samjhao." }
+        val app = a.applicationContext
+        main.postDelayed({ svc.captureScreen(app, q) }, 900)
+        return Result("Screen dekh ${G.raha(a)} hun\u2026", launched = true, quiet = true)
+    }
+
+    fun vision(a: Activity, mode: String, question: String): Result {
+        a.startActivity(
+            Intent(a, VisionActivity::class.java)
+                .putExtra(VisionActivity.EXTRA_MODE, if (mode == "gallery") "gallery" else "camera")
+                .putExtra(VisionActivity.EXTRA_Q, question)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        return Result("Camera khol ${G.raha(a)} hun.", launched = true, quiet = true)
+    }
+
+    // ---------------------------------------------------------------- calls
+    @Suppress("DEPRECATION")
+    fun answerCall(c: Context, answer: Boolean): Result {
+        if (c.checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) {
+            return Result("Call uthane ki permission nahi. Settings \u2192 Permissions allow karo.")
+        }
+        val tm = c.getSystemService(TelecomManager::class.java)
+        return try {
+            if (answer) {
+                tm.acceptRingingCall()
+                Result("Call utha li.", quiet = true)
+            } else {
+                if (Build.VERSION.SDK_INT >= 28) tm.endCall()
+                Result("Call kaat di.", quiet = true)
+            }
+        } catch (e: SecurityException) {
+            Result("Phone ne ijazat nahi di.")
+        }
+    }
+
+    /** Name for a phone number from contacts, or null. */
+    fun nameFor(c: Context, number: String?): String? {
+        if (number.isNullOrBlank()) return null
+        if (c.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+        val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number))
+        return try {
+            c.contentResolver.query(uri, arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    // ---------------------------------------------------------------- location / SOS
+    private fun mapsLink(c: Context): String? {
+        try { Where.lookup(c) } catch (_: Exception) {}
+        val lat = Prefs.get(c, "lat")
+        val lng = Prefs.get(c, "lng")
+        if (lat.isBlank() || lng.isBlank()) return null
+        return "https://maps.google.com/?q=$lat,$lng"
+    }
+
+    fun shareLocation(a: Activity, contact: String): Result {
+        if (contact.isBlank()) return Result("Kis ko location bhejun?", listenAgain = true)
+        val link = mapsLink(a) ?: return Result("Location nahi mili. GPS on karo aur Rambo ko location ki permission do.")
+        return WhatsApp.send(a, contact, "Meri location: $link")
+    }
+
+    private var sosTask: Runnable? = null
+
+    fun sos(a: Activity): Result {
+        val raw = Prefs.sosContacts(a)
+        if (raw.isBlank()) return Result("SOS contacts set nahi hain. Settings mein emergency contacts likho.")
+        if (a.checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            return Result("SMS bhejne ki permission nahi. Settings \u2192 Permissions allow karo.")
+        }
+        val app = a.applicationContext
+        cancelSos()
+        val task = Runnable {
+            sosTask = null
+            Thread { sendSos(app, raw) }.start()
+        }
+        sosTask = task
+        main.postDelayed(task, 6000)
+        return Result("SOS 6 second mein bhej ${G.raha(a)} hun. Rokna ho to \u2018ruko\u2019 bolo.", listenAgain = true)
+    }
+
+    fun cancelSos(): Boolean {
+        val t = sosTask ?: return false
+        main.removeCallbacks(t)
+        sosTask = null
+        return true
+    }
+
+    @Suppress("DEPRECATION")
+    private fun sendSos(c: Context, raw: String) {
+        val link = mapsLink(c) ?: "location nahi mili"
+        val msg = "EMERGENCY: ${Prefs.userName(c)} ko madad chahiye. Location: $link (Rambo assistant)"
+        val sms = if (Build.VERSION.SDK_INT >= 31) c.getSystemService(SmsManager::class.java) else SmsManager.getDefault()
+        var sent = 0
+        raw.split(",", "\n").map { it.trim() }.filter { it.isNotBlank() }.forEach { who ->
+            val number = if (who.count { ch -> ch.isDigit() } >= 7) who else (try { Contacts.find(c, who)?.number } catch (e: Exception) { null })
+            if (number != null) {
+                try {
+                    sms.sendMultipartTextMessage(number, null, sms.divideMessage(msg), null, null)
+                    sent++
+                } catch (_: Exception) {}
+            }
+        }
+        main.post { Speaker.say(c, if (sent > 0) "SOS $sent logon ko bhej diya." else "SOS nahi gaya. Contacts check karo.", null) }
+    }
+
+    // ---------------------------------------------------------------- calendar / DND
+    fun addEvent(a: Activity, title: String, start: String, minutes: Int): Result {
+        val at = try {
+            java.time.LocalDateTime.parse(start.take(16)).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        } catch (e: Exception) {
+            return Result("Kis din aur kitne baje?", listenAgain = true)
+        }
+        val i = Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI)
+            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, at)
+            .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, at + (if (minutes > 0) minutes else 60) * 60000L)
+            .putExtra(CalendarContract.Events.TITLE, title.ifBlank { "Rambo event" })
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        a.startActivity(i)
+        return Result("Calendar mein \u2018$title\u2019 tayar hai, bas Save daba do.", launched = true)
+    }
+
+    fun dnd(a: Activity, on: Boolean, reply: String): Result {
+        if (!Routines.dnd(a, on)) {
+            a.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return Result("Pehle Rambo ko Do Not Disturb ki ijazat do (list mein Rambo ON karo).", launched = true)
+        }
+        return Result(reply.ifBlank { if (on) "DND on." else "DND off." })
     }
 }

@@ -44,6 +44,17 @@ object Prefs {
     fun batteryAlerts(c: Context) = getBool(c, "f_battery", true)
     /** Wake word sensitivity: "strict", "normal" or "sensitive". */
     fun wakeSens(c: Context) = get(c, "wake_sens", "normal")
+
+    // ---- v3
+    fun theme(c: Context) = get(c, "theme", "crimson")
+    fun persona(c: Context) = get(c, "persona", "dost")
+    fun translatorLang(c: Context) = get(c, "translator", "")       // "" = off
+    fun busyOn(c: Context) = getBool(c, "busy", false)
+    fun busyMsg(c: Context) = get(c, "busy_msg", "").ifBlank { "Abhi busy hun, thori der mein reply karta hun." }
+    fun callAnnounce(c: Context) = getBool(c, "f_calls", true)
+    fun bubbleOn(c: Context) = getBool(c, "f_bubble", false)
+    fun appLock(c: Context) = getBool(c, "f_lock", false)
+    fun sosContacts(c: Context) = get(c, "sos_contacts", "")
 }
 
 /** Urdu verbs change with gender: "kar raha hun" (boy) vs "kar rahi hun" (girl). */

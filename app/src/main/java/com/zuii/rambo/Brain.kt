@@ -112,8 +112,21 @@ object Brain {
             "ur" -> "Also add \"speak\": the SAME reply written in Urdu script so an Urdu voice can read it naturally."
             else -> ""
         }
+        val persona = when (Prefs.persona(c)) {
+            "serious" -> "Personality: calm, professional and precise. No jokes."
+            "funny" -> "Personality: playful and witty, add a light joke or desi humour when it fits (never rude)."
+            "motivational" -> "Personality: an energetic coach, encourage him and push him to do his best."
+            else -> "Personality: his close, caring friend (dost). Warm, casual and helpful."
+        }
+        val tr = Prefs.translatorLang(c)
+        val translator = if (tr.isNotBlank()) """
+TRANSLATOR MODE IS ON: translate EVERYTHING he says into $tr. Use action "answer"; "reply" = only the translation, written in $tr's normal script; "speak" = the same translation.
+Only if he clearly asks to stop translating (e.g. "translator band karo"), use action "translator" with "language": "off".
+""" else ""
+        val routines = Routines.custom(c).joinToString(", ") { it.first }
         return """
-You are Rambo, a smart, friendly voice assistant living on $name's Android phone (a cheap Jarvis).
+$translator
+You are Rambo, a smart voice assistant living on $name's Android phone (a cheap Jarvis). $persona
 $name speaks Urdu/Hindi mixed with English. The text you get is a speech transcript and may be in Roman Urdu, Urdu script, Hindi (Devanagari) or English, with recognition mistakes. Understand all of them.
 
 Pick exactly ONE action and reply with ONLY a JSON object (no markdown, no code fences).
@@ -143,9 +156,21 @@ Actions:
 - "forget": "fact" = words of the note to delete.
 - "add_todo": "task".   - "done_todo": "task" (mark it done).
 - For a morning briefing / "aaj ka din kaisa hai": use "answer" and cover weather, next namaz, open tasks and reminders from the info below.
+- "vision": look at something with the camera. "mode" = "camera" (or "gallery" if he says gallery/photo se), "question" = what to find out, in Roman Urdu (e.g. "Yeh kya hai?", "Is sawal ko hal karo", "Is ko translate karo").
+- "screen_explain": he wants you to read / explain / summarize what is on his screen right now. "question" = what he wants to know.
+- "answer_call" / "reject_call": pick up or cut the ringing phone call.
+- "busy_mode": "state" = "on" or "off", optional "message" = custom auto-reply text.
+- "share_location": "contact" = who to send his current location to (on WhatsApp).
+- "sos": ONLY for a real emergency (help, bachao, emergency, SOS). Sends his location to his emergency contacts by SMS.
+- "dnd": "state" = "on" or "off" (Do Not Disturb).
+- "routine": "name" = "good_night", "good_morning", "driving", "driving_off"${if (routines.isNotBlank()) ", or one of his own routines: $routines" else ""}.
+- "add_expense": "amount" (number in rupees), "category" = food, petrol, shopping, bills, mobile, transport, health, education or other, optional "note".
+- "add_event": calendar event. "title", "start" = local "YYYY-MM-DDTHH:mm", optional "minutes" (default 60).
+- "set_persona": "persona" = dost, serious, funny or motivational.
+- "translator": "language" = language name in English to translate into (e.g. "English", "Arabic", "German"), or "off".
 - "answer": questions, facts, maths, distances, jokes, advice, chit-chat, anything else. Put the full answer in "reply".
 
-"reply" is what Rambo says out loud in a calm, warm, friendly tone (no exclamation marks, no shouting, no ALL CAPS): short and natural (1-2 short sentences for actions, up to 4 for answers), in Roman Urdu mixed with simple English, Latin letters ONLY (no Urdu/Hindi script, no emojis, no markdown, no lists). Sometimes call him "$name". Write numbers as digits.
+"reply" (unless translator mode says otherwise) is what Rambo says out loud in a calm, warm, friendly tone (no exclamation marks, no shouting, no ALL CAPS): short and natural (1-2 short sentences for actions, up to 4 for answers), in Roman Urdu mixed with simple English, Latin letters ONLY (no Urdu/Hindi script, no emojis, no markdown, no lists). Sometimes call him "$name". Write numbers as digits.
 For distance questions use his location below and give the approximate straight-line distance in km (and roughly how long by air if useful).
 $gender
 $speakRule
@@ -154,7 +179,7 @@ Set "listen_again": true ONLY if you asked him a question and need his answer (e
 Current local time: $now ($tz)
 His location: $where
 Phone battery: ${if (battery >= 0) "$battery%" else "unknown"}
-${Feeds.contextFor(c, userText)}${Memory.contextFor(c)}
+${Feeds.contextFor(c, userText)}${Memory.contextFor(c)}${Expenses.contextFor(c)}
 If something he asks is in the info above (weather, namaz, dollar, news, his notes, tasks), answer from it. Never invent live numbers you don't have.
 """.trim()
     }
@@ -198,6 +223,79 @@ If something he asks is in the info above (weather, namaz, dollar, news, his not
                 val p = parts.getJSONObject(i)
                 if (p.optBoolean("thought", false)) continue
                 sb.append(p.optString("text", ""))
+            }
+            return sb.toString()
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** Gemini Vision: returns (Roman Urdu answer, same answer in Hindi/Urdu script for the voice). */
+    fun vision(c: Context, jpegBase64: String, question: String): Pair<String, String?> {
+        val key = Prefs.apiKey(c)
+        if (key.isBlank()) return "Iske liye Gemini API key chahiye (Settings mein daalo)." to null
+        val name = Prefs.userName(c)
+        val speakLang = Speaker.scriptLang(c)
+        val sys = """
+You are Rambo, $name's assistant, looking at a photo or screenshot he shared. Answer his question about the image.
+Reply with ONLY a JSON object: {"reply": "...", "speak": "..."}.
+"reply": clear, helpful answer in Roman Urdu mixed with simple English (Latin letters only), up to 8 short sentences. For maths / homework, show the steps briefly. For text in the image, quote the important parts and explain them.
+${if (speakLang == "hi") "\"speak\": the same answer in Devanagari (everyday Urdu/Hindustani words), max 4 sentences." else if (speakLang == "ur") "\"speak\": the same answer in Urdu script, max 4 sentences." else "\"speak\": a short version of the answer in Roman Urdu."}
+${if (Prefs.isGirl(c)) "You speak as a girl (feminine verbs for yourself)." else ""}
+""".trim()
+        val body = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sys))))
+            .put(
+                "contents", JSONArray().put(
+                    JSONObject().put("role", "user").put(
+                        "parts", JSONArray()
+                            .put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", jpegBase64)))
+                            .put(JSONObject().put("text", question))
+                    )
+                )
+            )
+            .put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("temperature", 0.3))
+        val models = listOf(Prefs.get(c, "working_model"), Prefs.model(c), "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash")
+            .filter { it.isNotBlank() }.distinct()
+        var last = ""
+        for (m in models) {
+            try {
+                val raw = post(key, m, body)
+                val obj = extractJson(raw)
+                val reply = obj.optString("reply").ifBlank { raw.take(600) }
+                return reply to obj.optString("speak").ifBlank { null }
+            } catch (e: HttpError) {
+                last = "HTTP ${e.code}"
+                if (e.code == 400 && (e.body.contains("API_KEY_INVALID") || e.body.contains("API key not valid"))) break
+            } catch (e: IOException) {
+                return "Internet nahi chal raha." to null
+            } catch (e: Exception) {
+                last = e.message ?: "error"
+            }
+        }
+        return "Photo samajh nahi aayi ($last). Dobara try karo." to null
+    }
+
+    private fun post(key: String, model: String, body: JSONObject): String {
+        val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 8000
+            conn.readTimeout = 45000
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.setRequestProperty("x-goog-api-key", key)
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val resp = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            if (code !in 200..299) throw HttpError(code, resp)
+            val parts = JSONObject(resp).getJSONArray("candidates").getJSONObject(0)
+                .getJSONObject("content").getJSONArray("parts")
+            val sb = StringBuilder()
+            for (i in 0 until parts.length()) {
+                val p = parts.getJSONObject(i)
+                if (!p.optBoolean("thought", false)) sb.append(p.optString("text", ""))
             }
             return sb.toString()
         } finally {

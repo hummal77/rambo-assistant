@@ -45,9 +45,21 @@ class MainActivity : Activity() {
     private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
     // tabs
-    private lateinit var pages: List<ScrollView>
+    private lateinit var pages: List<View>
+    private lateinit var cols: List<LinearLayout>
     private lateinit var navItems: List<LinearLayout>
     private var tab = 0
+
+    // chat
+    private lateinit var chatList: LinearLayout
+    private lateinit var chatScroll: ScrollView
+    private lateinit var chatEt: EditText
+    private lateinit var chatVoiceBtn: FrameLayout
+    private var chatBusy = false
+
+    // lock
+    private var lockView: View? = null
+    private var authing = false
 
     // home
     private lateinit var pill: TextView
@@ -65,6 +77,8 @@ class MainActivity : Activity() {
     private lateinit var factBox: LinearLayout
     private lateinit var reminderBox: LinearLayout
     private lateinit var msgBox: LinearLayout
+    private lateinit var expenseBox: LinearLayout
+    private lateinit var routineBox: LinearLayout
 
     // settings
     private lateinit var setupCount: TextView
@@ -82,6 +96,8 @@ class MainActivity : Activity() {
     private lateinit var elevenVoiceSp: Spinner
     private lateinit var elevenBlock: LinearLayout
     private lateinit var voiceStatus: TextView
+    private lateinit var sosEt: EditText
+    private lateinit var busyEt: EditText
     private var phoneVoices: List<VoiceOption> = emptyList()
     private var elevenVoices: List<ElevenVoice> = emptyList()
     private var engine = "eleven"
@@ -105,6 +121,9 @@ class MainActivity : Activity() {
             Manifest.permission.READ_CONTACTS,
             Manifest.permission.CALL_PHONE,
             Manifest.permission.READ_CALL_LOG,
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.ANSWER_PHONE_CALLS,
+            Manifest.permission.SEND_SMS,
             Manifest.permission.ACCESS_COARSE_LOCATION
         )
         if (Build.VERSION.SDK_INT >= 33) p.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -115,6 +134,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Ui.applyTheme(this)
         window.statusBarColor = Ui.BG
         window.navigationBarColor = Color.parseColor("#0E0E11")
         engine = Prefs.voiceEngine(this)
@@ -141,6 +161,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        checkLock()
         refreshAll()
         if (phoneVoices.isEmpty()) loadPhoneVoices()
         if (elevenVoices.isEmpty() && Prefs.elevenKey(this).isNotBlank()) loadElevenVoices(silent = true)
@@ -154,6 +175,64 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         save()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && !authing) unlocked = false
+    }
+
+    // ---------------------------------------------------------------- app lock (fingerprint / screen lock)
+    private var unlocked = false
+
+    private fun checkLock() {
+        if (!Prefs.appLock(this) || unlocked || Build.VERSION.SDK_INT < 28) {
+            lockView?.visibility = View.GONE
+            return
+        }
+        lockView?.visibility = View.VISIBLE
+        if (authing) return
+        authing = true
+        val b = android.hardware.biometrics.BiometricPrompt.Builder(this)
+            .setTitle("Unlock Rambo")
+            .setSubtitle("Fingerprint ya phone ka screen lock")
+        if (Build.VERSION.SDK_INT >= 30) {
+            b.setAllowedAuthenticators(
+                android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+        } else if (Build.VERSION.SDK_INT == 29) {
+            @Suppress("DEPRECATION")
+            b.setDeviceCredentialAllowed(true)
+        } else {
+            b.setNegativeButton("Cancel", mainExecutor) { _, _ -> authing = false; finish() }
+        }
+        try {
+            b.build().authenticate(android.os.CancellationSignal(), mainExecutor,
+                object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) {
+                        authing = false
+                        unlocked = true
+                        lockView?.animate()?.alpha(0f)?.setDuration(250)?.withEndAction { lockView?.visibility = View.GONE; lockView?.alpha = 1f }?.start()
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                        authing = false
+                        // no fingerprint / lock set up on this phone -> don't lock the user out
+                        if (errorCode == android.hardware.biometrics.BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT ||
+                            errorCode == android.hardware.biometrics.BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS ||
+                            errorCode == android.hardware.biometrics.BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE
+                        ) {
+                            unlocked = true
+                            lockView?.visibility = View.GONE
+                        }
+                    }
+                })
+        } catch (e: Exception) {
+            authing = false
+            unlocked = true
+            lockView?.visibility = View.GONE
+        }
     }
 
     private fun refreshAll() {
@@ -179,48 +258,84 @@ class MainActivity : Activity() {
 
     private fun buildUi() {
         val root = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
+        // soft glow of the theme colour at the top of every screen
+        root.addView(View(this).apply {
+            background = GradientDrawable().apply {
+                gradientType = GradientDrawable.RADIAL_GRADIENT
+                gradientRadius = Ui.dpf(this@MainActivity, 340f)
+                setGradientCenter(0.5f, 0f)
+                colors = intArrayOf(Ui.alpha(Ui.RED, 46), Color.TRANSPARENT)
+            }
+        }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(420)))
+
         val (homeSv, home) = page()
+        val chat = buildChatPage()
         val (brainSv, brain) = page()
         val (setSv, settings) = page()
-        pages = listOf(homeSv, brainSv, setSv)
+        pages = listOf(homeSv, chat, brainSv, setSv)
+        cols = listOf(home, chatList, brain, settings)
         pages.forEach { root.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
 
         buildHome(home)
         buildBrain(brain)
         buildSettings(settings)
 
-        // bottom navigation
+        // ---- bottom navigation (floating glass bar, 4 equal slots)
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F20E0E11"))
-                cornerRadius = Ui.dpf(this@MainActivity, 26f)
+                setColor(Color.parseColor("#F2101014"))
+                cornerRadius = Ui.dpf(this@MainActivity, 28f)
                 setStroke(1, Ui.STROKE)
             }
-            elevation = Ui.dpf(this@MainActivity, 12f)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            elevation = Ui.dpf(this@MainActivity, 16f)
+            setPadding(dp(6), dp(8), dp(6), dp(8))
         }
         val items = listOf(
             Triple(R.drawable.ic_home, "Home", 0),
-            Triple(R.drawable.ic_bolt, "Brain", 1),
-            Triple(R.drawable.ic_settings, "Settings", 2)
+            Triple(R.drawable.ic_chat_bubble, "Chat", 1),
+            Triple(R.drawable.ic_bolt, "Brain", 2),
+            Triple(R.drawable.ic_settings, "Settings", 3)
         )
         navItems = items.map { (ic, label, idx) ->
-            LinearLayout(this).apply {
+            val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(0, dp(8), 0, dp(8))
-                addView(Ui.icon(this@MainActivity, ic, Ui.MUTED, 22).apply { tag = "icon" })
-                addView(Ui.text(this@MainActivity, label, 11f, Ui.MUTED, Ui.BOLD, 0.05f).apply {
-                    tag = "label"; setPadding(0, dp(4), 0, 0)
-                })
+                gravity = Gravity.CENTER_HORIZONTAL
+                isClickable = true
                 setOnClickListener { showTab(idx) }
-            }.also { nav.addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }
+            }
+            // pill behind the icon (Material 3 style) - fixed size so every slot lines up
+            val pillBox = FrameLayout(this).apply { tag = "pill" }
+            pillBox.addView(Ui.icon(this, ic, Ui.MUTED, 22).apply { tag = "icon" },
+                FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            item.addView(pillBox, LinearLayout.LayoutParams(dp(58), dp(32)))
+            item.addView(Ui.text(this, label, 11.5f, Ui.MUTED, Ui.BOLD).apply {
+                tag = "label"
+                gravity = Gravity.CENTER
+                setPadding(0, dp(4), 0, 0)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            nav.addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            item
         }
         root.addView(nav, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
-            setMargins(dp(16), 0, dp(16), dp(14))
+            setMargins(dp(14), 0, dp(14), dp(14))
         })
+
+        // ---- lock screen (shown only if App lock is on)
+        val lock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Ui.BG)
+            isClickable = true
+            visibility = View.GONE
+            addView(OrbView(this@MainActivity, R.drawable.ic_lock), LinearLayout.LayoutParams(dp(170), dp(170)))
+            addView(Ui.text(this@MainActivity, "Rambo is locked", 22f, Ui.TEXT, Ui.BOLD).apply { setPadding(0, dp(18), 0, dp(8)) })
+            addView(Ui.primaryButton(this@MainActivity, "Unlock") { authing = false; checkLock() },
+                LinearLayout.LayoutParams(dp(200), ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
+        }
+        lockView = lock
+        root.addView(lock, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
         showTab(0)
     }
@@ -228,32 +343,197 @@ class MainActivity : Activity() {
     private fun showTab(i: Int) {
         if (::pages.isInitialized && tab != i) save()
         tab = i
-        pages.forEachIndexed { k, p ->
-            if (k == i) {
-                p.visibility = View.VISIBLE
-                p.alpha = 0f
-                p.animate().alpha(1f).setDuration(180).start()
-            } else {
-                p.visibility = View.GONE
-            }
-        }
+        pages.forEachIndexed { k, p -> p.visibility = if (k == i) View.VISIBLE else View.GONE }
         navItems.forEachIndexed { k, v ->
             val on = k == i
             v.findViewWithTag<android.widget.ImageView>("icon").imageTintList =
                 android.content.res.ColorStateList.valueOf(if (on) Ui.RED else Ui.MUTED)
             v.findViewWithTag<TextView>("label").setTextColor(if (on) Ui.TEXT else Ui.MUTED)
-            v.background = if (on) Ui.rounded(this, Ui.RED_SOFT, 18) else null
+            v.findViewWithTag<FrameLayout>("pill").background = if (on) Ui.rounded(this, Ui.RED_SOFT, 16) else null
         }
         when (i) {
             0 -> refreshHome()
-            1 -> refreshBrain()
-            2 -> refreshSetup()
+            1 -> refreshChat()
+            2 -> refreshBrain()
+            3 -> refreshSetup()
+        }
+        // cards slide in, one after another
+        if (i != 1) {
+            val col = cols[i]
+            for (k in 0 until col.childCount) {
+                val v = col.getChildAt(k)
+                v.alpha = 0f
+                v.translationY = Ui.dpf(this, 18f)
+                v.animate().alpha(1f).translationY(0f).setStartDelay(minOf(k, 12) * 28L).setDuration(260).start()
+            }
         }
     }
 
     private fun header(col: LinearLayout, title: String, sub: String) {
         col.addView(Ui.text(this, title, 30f, Ui.TEXT, Ui.BOLD).apply { setPadding(dp(2), dp(10), 0, 0) })
         col.addView(Ui.text(this, sub, 14.5f, Ui.MUTED).apply { setPadding(dp(2), dp(6), 0, dp(4)) })
+    }
+
+    // =================================================================== CHAT
+
+    private fun buildChatPage(): View {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(96))
+        }
+        // header
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(18), dp(14), dp(10))
+        }
+        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titles.addView(Ui.text(this, "Chat", 30f, Ui.TEXT, Ui.BOLD))
+        titles.addView(Ui.text(this, "Type to Rambo. Commands work here too.", 13.5f, Ui.MUTED).apply { setPadding(0, dp(2), 0, 0) })
+        head.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        chatVoiceBtn = Ui.iconButton(this, R.drawable.ic_speaker, Ui.RED, Ui.RED_SOFT) {
+            Prefs.putBool(this, "chat_voice", !Prefs.getBool(this, "chat_voice", false))
+            updateChatVoiceBtn()
+            Toast.makeText(this, if (Prefs.getBool(this, "chat_voice", false)) "Rambo will speak replies" else "Silent replies", Toast.LENGTH_SHORT).show()
+        }
+        head.addView(chatVoiceBtn)
+        head.addView(Ui.iconButton(this, R.drawable.ic_trash, Ui.MUTED, Ui.SURFACE2) {
+            Memory.clearChats(this); refreshChat()
+        }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(8) })
+        page.addView(head)
+
+        chatScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; isFillViewport = true }
+        chatList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(6), dp(16), dp(12))
+        }
+        chatScroll.addView(chatList)
+        page.addView(chatScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // input bar
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.rounded(this@MainActivity, Ui.SURFACE, 24, Ui.STROKE)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        bar.addView(Ui.iconButton(this, R.drawable.ic_eye, Ui.RED, Ui.RED_SOFT) {
+            startActivity(Intent(this, VisionActivity::class.java).putExtra(VisionActivity.EXTRA_MODE, "camera"))
+        }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        chatEt = EditText(this).apply {
+            hint = "Message Rambo\u2026"
+            setHintTextColor(Ui.DIM); setTextColor(Ui.TEXT); textSize = 15f; background = null
+            maxLines = 4
+            setPadding(dp(12), dp(8), dp(8), dp(8))
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setOnEditorActionListener { _, _, _ -> sendChat(); true }
+        }
+        bar.addView(chatEt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(Ui.iconButton(this, R.drawable.ic_mic, Ui.RED, Ui.RED_SOFT) {
+            save(); startActivity(Intent(this, AssistActivity::class.java))
+        }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(6) })
+        bar.addView(Ui.iconButton(this, R.drawable.ic_send, Color.WHITE, Ui.RED) { sendChat() },
+            LinearLayout.LayoutParams(dp(44), dp(44)))
+        page.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            setMargins(dp(14), dp(4), dp(14), dp(8))
+        })
+        updateChatVoiceBtn()
+        return page
+    }
+
+    private fun updateChatVoiceBtn() {
+        if (!::chatVoiceBtn.isInitialized) return
+        val on = Prefs.getBool(this, "chat_voice", false)
+        (chatVoiceBtn.getChildAt(0) as? android.widget.ImageView)?.setImageResource(if (on) R.drawable.ic_speaker else R.drawable.ic_mute)
+    }
+
+    private fun bubble(text: String, mine: Boolean, time: Long?): View {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = if (mine) Gravity.END else Gravity.START
+            setPadding(0, dp(5), 0, dp(5))
+        }
+        val tv = Ui.text(this, text, 15f, if (mine) Color.WHITE else Ui.TEXT).apply {
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setLineSpacing(0f, 1.12f)
+            setTextIsSelectable(true)
+            background = if (mine) {
+                GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Ui.RED, Ui.RED_DARK)).apply {
+                    val r = Ui.dpf(this@MainActivity, 20f); val s2 = Ui.dpf(this@MainActivity, 6f)
+                    cornerRadii = floatArrayOf(r, r, r, r, s2, s2, r, r)
+                }
+            } else {
+                GradientDrawable().apply {
+                    setColor(Ui.SURFACE2)
+                    val r = Ui.dpf(this@MainActivity, 20f); val s2 = Ui.dpf(this@MainActivity, 6f)
+                    cornerRadii = floatArrayOf(r, r, r, r, r, r, s2, s2)
+                    setStroke(1, Ui.STROKE)
+                }
+            }
+        }
+        wrap.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            if (mine) marginStart = dp(48) else marginEnd = dp(48)
+        })
+        if (time != null) {
+            wrap.addView(Ui.text(this, SimpleDateFormat("h:mm a", Locale.US).format(Date(time)), 10.5f, Ui.DIM).apply {
+                setPadding(dp(6), dp(3), dp(6), 0)
+            })
+        }
+        return wrap
+    }
+
+    private fun refreshChat() {
+        if (!::chatList.isInitialized) return
+        chatList.removeAllViews()
+        val chats = Memory.chats(this)
+        if (chats.isEmpty()) {
+            val empty = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(0, dp(40), 0, 0)
+            }
+            empty.addView(OrbView(this, R.drawable.ic_chat_bubble), LinearLayout.LayoutParams(dp(140), dp(140)))
+            empty.addView(Ui.text(this, "Kuch bhi poocho\u2026", 18f, Ui.TEXT, Ui.BOLD).apply { setPadding(0, dp(12), 0, dp(4)) })
+            empty.addView(Ui.text(this, "\u201CGermany kitni door hai?\u201D  \u00B7  \u201CTo-do mein likho\u2026\u201D  \u00B7  \u201CEk joke sunao\u201D", 13f, Ui.MUTED).apply {
+                gravity = Gravity.CENTER
+            })
+            chatList.addView(empty)
+        }
+        chats.forEach { ch ->
+            if (ch.heard.isNotBlank()) chatList.addView(bubble(ch.heard, true, null))
+            if (ch.reply.isNotBlank()) chatList.addView(bubble(ch.reply, false, ch.at))
+        }
+        chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun sendChat() {
+        val t = chatEt.text.toString().trim()
+        if (t.isEmpty() || chatBusy) return
+        chatEt.setText("")
+        chatBusy = true
+        save()
+        chatList.addView(bubble(t, true, null))
+        val typing = bubble("\u2022 \u2022 \u2022", false, null)
+        chatList.addView(typing)
+        chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
+        val app = applicationContext
+        Thread {
+            val cmd = LocalParser.quick(t) ?: (if (t.split(" ").size <= 5) LocalParser.parse(t) else null) ?: try {
+                Brain.think(app, t)
+            } catch (e: Exception) {
+                Command.say("Masla aa gaya: ${e.message}")
+            }
+            try { Actions.prepare(app, cmd) } catch (_: Exception) {}
+            main.post {
+                chatBusy = false
+                if (isFinishing) return@post
+                val res = try { Actions.execute(this, cmd) } catch (e: Exception) { Result("Masla: ${e.message}") }
+                Memory.logChat(this, t, res.reply)
+                refreshChat()
+                if (Prefs.getBool(this, "chat_voice", false) && !res.quiet) Speaker.say(this, res.reply, res.speak)
+            }
+        }.start()
     }
 
     // =================================================================== HOME
@@ -290,9 +570,9 @@ class MainActivity : Activity() {
                 gradientType = GradientDrawable.RADIAL_GRADIENT
                 gradientRadius = Ui.dpf(this@MainActivity, 260f)
                 setGradientCenter(0.5f, 0.3f)
-                colors = intArrayOf(Color.parseColor("#3D0A12"), Color.parseColor("#17080A"), Ui.SURFACE)
+                colors = intArrayOf(Ui.HERO_TOP, Ui.HERO_MID, Ui.SURFACE)
                 cornerRadius = Ui.dpf(this@MainActivity, 28f)
-                setStroke(1, Color.parseColor("#3A1A1F"))
+                setStroke(1, Ui.EDGE)
             }
             setPadding(dp(16), dp(18), dp(16), dp(16))
         }
@@ -321,7 +601,10 @@ class MainActivity : Activity() {
         val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf(
+            Triple(R.drawable.ic_eye, "What's this?", "__vision__"),
+            Triple(R.drawable.ic_image, "Explain my screen", "__screen__"),
             Triple(R.drawable.ic_sun, "Morning briefing", "Meri aaj ki morning briefing do"),
+            Triple(R.drawable.ic_night, "Good night", "good night Rambo"),
             Triple(R.drawable.ic_chat, "Read messages", "Mere naye messages sunao"),
             Triple(R.drawable.ic_skip, "Next song", "agla gaana"),
             Triple(R.drawable.ic_alarm, "Alarm 7 AM", "kal subah 7 baje ka alarm laga do"),
@@ -330,7 +613,13 @@ class MainActivity : Activity() {
             Triple(R.drawable.ic_flash, "Torch", "torch on karo"),
             Triple(R.drawable.ic_bell, "Remind me", "10 minute baad yaad dilana k paani peena hai")
         ).forEach { (ic, label, cmd) ->
-            chips.addView(Ui.chip(this, ic, label) { runTyped(cmd) },
+            chips.addView(Ui.chip(this, ic, label) {
+                when (cmd) {
+                    "__vision__" -> startActivity(Intent(this, VisionActivity::class.java).putExtra(VisionActivity.EXTRA_MODE, "camera"))
+                    "__screen__" -> Toast.makeText(this, "Kisi bhi app mein \u201COye Rambo, meri screen samjhao\u201D bolo", Toast.LENGTH_LONG).show()
+                    else -> runTyped(cmd)
+                }
+            },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) })
         }
         scroll.addView(chips)
@@ -504,6 +793,38 @@ class MainActivity : Activity() {
         reminderBox = Ui.card(this)
         col.addView(reminderBox)
 
+        col.addView(Ui.sectionLabel(this, "Kharche (this month)"))
+        expenseBox = Ui.card(this)
+        col.addView(expenseBox)
+
+        col.addView(Ui.sectionLabel(this, "Routines"))
+        val rCard = Ui.card(this)
+        routineBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        rCard.addView(routineBox)
+        // new routine form
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(8)) }
+        val rName = Ui.input(this, "Routine name, e.g. Gym mode", "")
+        val rSteps = Ui.input(this, "Commands, one per line:\ngaana chalao workout\n45 minute ka timer\nDND on karo", "").apply {
+            setSingleLine(false); minLines = 3; maxLines = 8
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }
+        form.addView(rName)
+        form.addView(rSteps, Ui.lp().apply { topMargin = dp(8) })
+        form.addView(Ui.ghostButton(this, "+  Save routine") {
+            val n = rName.text.toString().trim()
+            val st = rSteps.text.toString().split("\n").map { it.trim() }.filter { it.isNotBlank() }
+            if (n.isBlank() || st.isEmpty()) {
+                Toast.makeText(this, "Naam aur kam az kam ek command likho", Toast.LENGTH_SHORT).show()
+            } else {
+                Routines.saveCustom(this, n, st)
+                rName.setText(""); rSteps.setText("")
+                Toast.makeText(this, "Saved. Ab bolo: \u201C$n\u201D", Toast.LENGTH_LONG).show()
+                refreshBrain()
+            }
+        }, Ui.lp().apply { topMargin = dp(8) })
+        rCard.addView(form)
+        col.addView(rCard)
+
         col.addView(Ui.sectionLabel(this, "Recent messages"))
         msgBox = Ui.card(this)
         col.addView(msgBox)
@@ -567,6 +888,63 @@ class MainActivity : Activity() {
                 "${Feeds.fmt12(next.hhmm)} · reminder ${Prefs.namazBefore(this)} min pehle", null))
         }
 
+        // expenses
+        expenseBox.removeAllViews()
+        val month = Expenses.thisMonth(this)
+        val total = month.sumOf { it.amount }
+        val head = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(12), dp(14), dp(6)) }
+        head.addView(Ui.text(this, "Rs ${"%,d".format(total)}", 30f, Ui.TEXT, Ui.BOLD))
+        head.addView(Ui.text(this, SimpleDateFormat("MMMM", Locale.US).format(Date()) + " total  \u00B7  bolo: \u201C500 ka petrol dala\u201D", 12.5f, Ui.MUTED))
+        expenseBox.addView(head)
+        val cats = Expenses.byCategory(month)
+        cats.forEach { (cat, amt) ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(8), dp(14), dp(4)) }
+            val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            top.addView(Ui.text(this, cat.replaceFirstChar { it.uppercase() }, 13.5f, Ui.TEXT, Ui.MEDIUM),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            top.addView(Ui.text(this, "Rs ${"%,d".format(amt)}", 13.5f, Ui.MUTED))
+            row.addView(top)
+            val track = FrameLayout(this).apply { background = Ui.rounded(this@MainActivity, Ui.SURFACE2, 100) }
+            val fill = View(this).apply {
+                background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Ui.RED_DARK, Ui.RED)).apply {
+                    cornerRadius = Ui.dpf(this@MainActivity, 100f)
+                }
+            }
+            track.addView(fill, FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT))
+            row.addView(track, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)).apply { topMargin = dp(6) })
+            track.post {
+                val w = (track.width * (amt.toFloat() / maxOf(1, total))).toInt()
+                fill.layoutParams = FrameLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT)
+            }
+            expenseBox.addView(row)
+        }
+        val recentExp = month.takeLast(6).reversed()
+        if (recentExp.isEmpty()) expenseBox.addView(Ui.emptyText(this, "Is mahine koi kharcha nahi likha."))
+        val ef = SimpleDateFormat("d MMM", Locale.US)
+        recentExp.forEach { e ->
+            expenseBox.addView(Ui.row(this, R.drawable.ic_wallet, "Rs ${"%,d".format(e.amount)}  \u00B7  ${e.category}",
+                "${e.note.ifBlank { "\u2014" }}  \u00B7  ${ef.format(Date(e.at))}",
+                Ui.iconButton(this, R.drawable.ic_trash, Ui.DIM, null) { Expenses.remove(this, e); refreshBrain() }))
+        }
+
+        // routines
+        routineBox.removeAllViews()
+        routineBox.addView(Ui.row(this, R.drawable.ic_night, "Good night", "Gaana band, DND, brightness kam, subah 7 ka alarm", null) {
+            runTyped("good night Rambo")
+        })
+        routineBox.addView(Ui.row(this, R.drawable.ic_sun, "Good morning", "DND band, auto brightness, briefing", null) {
+            runTyped("good morning Rambo, aaj ka din kaisa hai")
+        })
+        routineBox.addView(Ui.row(this, R.drawable.ic_car, "Driving mode", "Auto-reply on, messages parh ke sunaye", null) {
+            runTyped("driving mode on karo")
+        })
+        Routines.custom(this).forEach { (n, st) ->
+            routineBox.addView(Ui.row(this, R.drawable.ic_routine, n, st.joinToString("  \u2192  ").take(90),
+                Ui.iconButton(this, R.drawable.ic_trash, Ui.DIM, null) { Routines.deleteCustom(this, n); refreshBrain() }) {
+                runTyped(n)
+            })
+        }
+
         // messages
         msgBox.removeAllViews()
         if (!MessageListener.isEnabled(this)) {
@@ -594,7 +972,7 @@ class MainActivity : Activity() {
         setupCount = label.findViewWithTag("right")
         col.addView(label)
         setup = listOf(
-            SetupItem(R.drawable.ic_mic, "Permissions", "Mic, contacts, calls, call log, location, notifications",
+            SetupItem(R.drawable.ic_mic, "Permissions", "Mic, contacts, calls, SMS, location, notifications",
                 { runtimePerms().all { granted(it) } }, { requestPermissions(runtimePerms(), 1) }),
             SetupItem(R.drawable.ic_access, "WhatsApp send + Spotify play", "Accessibility → Rambo WhatsApp helper → ON (also screenshot/lock)",
                 { RamboAccessibility.isEnabled(this) }, {
@@ -613,6 +991,10 @@ class MainActivity : Activity() {
             SetupItem(R.drawable.ic_layers, "Pop up over other apps", "So “Oye Rambo” works from anywhere",
                 { Settings.canDrawOverlays(this) }, {
                     startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                }),
+            SetupItem(R.drawable.ic_night, "Do Not Disturb control", "For Good night routine & \u201CDND on karo\u201D",
+                { getSystemService(android.app.NotificationManager::class.java).isNotificationPolicyAccessGranted }, {
+                    startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
                 }),
             SetupItem(R.drawable.ic_sun, "Brightness control", "Modify system settings → allow",
                 { Settings.System.canWrite(this) }, {
@@ -644,6 +1026,7 @@ class MainActivity : Activity() {
         }
         col.addView(setupCard)
 
+        buildLook(col)
         buildFeatures(col)
         buildProfile(col)
         buildVoice(col)
@@ -654,6 +1037,47 @@ class MainActivity : Activity() {
         col.addView(Ui.text(this, "Rambo v${BuildConfig.VERSION_NAME}", 12f, Ui.DIM).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(22), 0, 0)
         })
+    }
+
+    private fun buildLook(col: LinearLayout) {
+        col.addView(Ui.sectionLabel(this, "Look & personality"))
+        val card = Ui.card(this).apply { setPadding(dp(14), dp(14), dp(14), dp(16)) }
+        card.addView(Ui.text(this, "Theme colour", 13f, Ui.MUTED, Ui.MEDIUM))
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        Ui.THEMES.forEach { (id, hex) ->
+            val c = Color.parseColor(hex)
+            val sel = Prefs.theme(this) == id
+            val sw = FrameLayout(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (sel) Ui.alpha(c, 60) else Color.TRANSPARENT)
+                    setStroke(dp(2), if (sel) c else Color.TRANSPARENT)
+                }
+                val dot = View(this@MainActivity).apply {
+                    background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Ui.mix(c, Color.WHITE, 0.3f), Ui.mix(c, Color.BLACK, 0.35f)))
+                        .apply { shape = GradientDrawable.OVAL }
+                }
+                addView(dot, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER))
+                setOnClickListener {
+                    if (!sel) {
+                        save()
+                        Prefs.put(this@MainActivity, "theme", id)
+                        RamboAccessibility.instance?.let { Ui.applyTheme(it) }
+                        recreate()
+                    }
+                }
+            }
+            row.addView(sw, LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(10) })
+        }
+        card.addView(row)
+        card.addView(Ui.text(this, "Rambo\u2019s personality", 13f, Ui.MUTED, Ui.MEDIUM).apply { setPadding(0, dp(16), 0, dp(10)) })
+        card.addView(Ui.segmented(this, listOf("dost" to "Dost", "serious" to "Serious", "funny" to "Funny", "motivational" to "Coach"),
+            Prefs.persona(this)) { Prefs.put(this, "persona", it) })
+        col.addView(card)
     }
 
     private fun buildFeatures(col: LinearLayout) {
@@ -673,6 +1097,16 @@ class MainActivity : Activity() {
             "f_conv", Prefs.conversation(this))
         toggle(R.drawable.ic_chat, "Announce new messages", "“Billa ka WhatsApp: kahan ho?”",
             "f_announce", Prefs.announce(this))
+        toggle(R.drawable.ic_call, "Call announcer", "\u201CBilla ki call aa rahi hai\u201D + Utha lo / Kaat do",
+            "f_calls", Prefs.callAnnounce(this))
+        toggle(R.drawable.ic_car, "Busy auto-reply", "Replies on WhatsApp for you (not in groups). Message below \u2193",
+            "busy", Prefs.busyOn(this))
+        busyEt = Ui.input(this, "Abhi busy hun, thori der mein reply karta hun.", Prefs.get(this, "busy_msg", ""))
+        card.addView(busyEt, Ui.lp().apply { marginStart = dp(64); marginEnd = dp(10); bottomMargin = dp(8) })
+        toggle(R.drawable.ic_layers, "Floating bubble", "Small Rambo on every screen. Long-press it to hide. (needs the helper switch)",
+            "f_bubble", Prefs.bubbleOn(this)) { RamboAccessibility.instance?.updateBubble() }
+        toggle(R.drawable.ic_lock, "App lock", "Fingerprint / screen lock to open Rambo",
+            "f_lock", Prefs.appLock(this)) { unlocked = true }
         toggle(R.drawable.ic_battery, "Battery alerts", "Low battery and full charge (while listening)",
             "f_battery", Prefs.batteryAlerts(this))
         toggle(R.drawable.ic_moon, "Namaz reminders", "Hanafi timings for your location",
@@ -720,6 +1154,8 @@ class MainActivity : Activity() {
         groqEt = Ui.input(this, "Paste Groq key (gsk_…)", Prefs.groqKey(this), secret = true)
         field(card, R.drawable.ic_key, "Groq API key (backup brain, free, optional)", groqEt)
         card.addView(link("Get a free Groq key →", "https://console.groq.com/keys"))
+        sosEt = Ui.input(this, "e.g. Abu, Ammi, 03001234567", Prefs.sosContacts(this))
+        field(card, R.drawable.ic_sos, "SOS emergency contacts (\u201CRambo help!\u201D sends them your location by SMS)", sosEt)
         langSp = Ui.spinner(this, langs.map { it.second })
         langSp.setSelection(langs.indexOfFirst { it.first == Prefs.lang(this) }.coerceAtLeast(0))
         field(card, R.drawable.ic_globe, "Language you speak", langSp)
@@ -792,11 +1228,13 @@ class MainActivity : Activity() {
     // =================================================================== logic
 
     private fun save() {
-        if (!::nameEt.isInitialized || !::voiceIdEt.isInitialized) return
+        if (!::nameEt.isInitialized || !::voiceIdEt.isInitialized || !::sosEt.isInitialized || !::busyEt.isInitialized) return
         Prefs.put(this, "user_name", nameEt.text.toString().trim())
         Prefs.put(this, "city", cityEt.text.toString().trim())
         Prefs.put(this, "api_key", keyEt.text.toString().trim())
         Prefs.put(this, "groq_key", groqEt.text.toString().trim())
+        Prefs.put(this, "sos_contacts", sosEt.text.toString().trim())
+        Prefs.put(this, "busy_msg", busyEt.text.toString().trim())
         Prefs.put(this, "eleven_key", elevenEt.text.toString().trim())
         Prefs.put(this, "model", modelEt.text.toString().trim().ifBlank { Prefs.DEFAULT_MODEL })
         Prefs.put(this, "lang", langs[langSp.selectedItemPosition.coerceIn(0, langs.size - 1)].first)

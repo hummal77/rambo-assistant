@@ -32,6 +32,9 @@ class AssistActivity : Activity() {
         @Volatile var alive = false
         /** Text typed in the main screen's test box (only our own app can set this). */
         @Volatile var typedCommand: String? = null
+        /** Name of the person calling right now (call announcer), or null. */
+        @Volatile var callFrom: String? = null
+        @Volatile var current: AssistActivity? = null
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -41,13 +44,16 @@ class AssistActivity : Activity() {
 
     private lateinit var orb: OrbView
     private lateinit var timing: TextView
+    private lateinit var callRow: LinearLayout
     private lateinit var status: TextView
     private lateinit var heard: TextView
     private lateinit var replyView: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Ui.applyTheme(this)
         alive = true
+        current = this
         if (Build.VERSION.SDK_INT < 27) {
             @Suppress("DEPRECATION")
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
@@ -67,7 +73,36 @@ class AssistActivity : Activity() {
         if (!busy) start()
     }
 
+    /** Called when the phone stops ringing. */
+    fun callOver() {
+        if (callMode) main.post { close() }
+    }
+
+    private var callMode = false
+
+    private fun showCall(name: String) {
+        callMode = true
+        callRow.visibility = View.VISIBLE
+        status.text = "INCOMING CALL"
+        heard.text = name
+        replyView.text = "\u201CUtha lo\u201D ya \u201CKaat do\u201D bolo"
+        main.postDelayed({ if (!closing) listen() }, 1800)
+    }
+
+    private fun callDecision(answer: Boolean) {
+        val r = PhoneCtl.answerCall(this, answer)
+        callFrom = null
+        callMode = false
+        if (!r.quiet) replyView.text = r.reply
+        main.postDelayed({ close() }, if (r.quiet) 200 else 1500)
+    }
+
     private fun start() {
+        val caller = callFrom
+        if (caller != null) {
+            showCall(caller)
+            return
+        }
         val typed = typedCommand
         typedCommand = null
         if (!typed.isNullOrBlank()) handle(typed) else main.postDelayed({ listen() }, 250)
@@ -87,11 +122,11 @@ class AssistActivity : Activity() {
             setPadding(dp(24), dp(12), dp(24), dp(30))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#1A0A0D"), Color.parseColor("#0E0E11"), Color.parseColor("#0E0E11"))
+                intArrayOf(Ui.HERO_MID, Color.parseColor("#0E0E11"), Color.parseColor("#0E0E11"))
             ).apply {
                 val r = dp(32).toFloat()
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-                setStroke(1, Color.parseColor("#3A1A1F"))
+                setStroke(1, Ui.EDGE)
             }
             isClickable = true
             setOnClickListener { if (!busy) listen() }
@@ -138,6 +173,16 @@ class AssistActivity : Activity() {
         card.addView(status, Ui.lp())
         card.addView(heard, Ui.lp())
         card.addView(replyView, Ui.lp())
+        callRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.GONE
+            setPadding(0, dp(18), 0, 0)
+        }
+        callRow.addView(Ui.ghostButton(this, "Kaat do") { callDecision(false) },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+        callRow.addView(Ui.primaryButton(this, "Utha lo") { callDecision(true) },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
+        card.addView(callRow, Ui.lp())
 
         root.addView(card, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
@@ -208,6 +253,10 @@ class AssistActivity : Activity() {
         override fun onError(error: Int) {
             if (busy) return
             orb.mode = OrbView.Mode.IDLE
+            if (callMode) {
+                main.postDelayed({ if (!closing && callMode) listen() }, 500)
+                return
+            }
             status.text = when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Kuch sunai nahi diya."
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Internet ka masla hai."
@@ -235,6 +284,15 @@ class AssistActivity : Activity() {
     private var lastHeard = ""
 
     private fun handle(text: String) {
+        if (callMode) {
+            val t = text.lowercase()
+            when {
+                Regex("\\b(utha|uthao|answer|haan|han|yes|receive|pick|accept|sun)").containsMatchIn(t) -> callDecision(true)
+                Regex("\\b(kaat|kat|reject|nahi|nhi|no|cut|band|busy|decline)").containsMatchIn(t) -> callDecision(false)
+                else -> main.postDelayed({ if (!closing) listen() }, 300)
+            }
+            return
+        }
         lastHeard = text
         busy = true
         heard.text = "“$text”"
@@ -261,6 +319,11 @@ class AssistActivity : Activity() {
         if (isFinishing || isDestroyed) return
         val res = Actions.execute(this, cmd)
         Memory.logChat(this, lastHeard, res.reply)
+        val steps = res.steps
+        if (!steps.isNullOrEmpty()) {
+            runRoutine(res.reply, steps)
+            return
+        }
         status.text = ""
         timing.text = "\u26A1 %.1fs".format(ms / 1000.0)
         timing.visibility = View.VISIBLE
@@ -282,6 +345,54 @@ class AssistActivity : Activity() {
         if (res.launched) main.postDelayed({ close() }, 500)
     }
 
+    /** Runs a custom routine: each line is a normal command, done one after another. */
+    private fun runRoutine(title: String, steps: List<String>) {
+        busy = true
+        orb.mode = OrbView.Mode.THINKING
+        status.text = "ROUTINE CHAL RAHI HAI\u2026"
+        replyView.text = title
+        val app = applicationContext
+        Thread {
+            val done = mutableListOf<String>()
+            for ((n, step) in steps.withIndex()) {
+                main.post { if (!isFinishing) heard.text = "${n + 1}/${steps.size}: $step" }
+                val cmd = LocalParser.quick(step) ?: LocalParser.parse(step) ?: try {
+                    Brain.think(app, step)
+                } catch (e: Exception) {
+                    Command.say("")
+                }
+                try { Actions.prepare(app, cmd) } catch (_: Exception) {}
+                val latch = java.util.concurrent.CountDownLatch(1)
+                main.post {
+                    try {
+                        if (!isFinishing) {
+                            val r = Actions.execute(this, cmd)
+                            if (r.reply.isNotBlank()) done.add(r.reply)
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+                latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                Thread.sleep(500)
+            }
+            main.post {
+                busy = false
+                val summary = "$title ${steps.size} kaam ho gaye."
+                Memory.logChat(app, lastHeard, summary)
+                if (isFinishing || isDestroyed) {
+                    Speaker.say(app, summary, null)
+                    return@post
+                }
+                status.text = ""
+                replyView.text = summary
+                orb.mode = OrbView.Mode.SPEAKING
+                Speaker.say(this, summary, null) { close() }
+            }
+        }.start()
+    }
+
     private fun close() {
         if (closing) return
         closing = true
@@ -300,6 +411,7 @@ class AssistActivity : Activity() {
         try { sr?.destroy() } catch (_: Exception) {}
         sr = null
         alive = false
+        if (current === this) current = null
         main.removeCallbacksAndMessages(null)
         WakeWordService.instance?.resume()
         super.onDestroy()

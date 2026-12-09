@@ -15,7 +15,8 @@ data class Result(
     val launched: Boolean = false,     // another app was opened
     val listenAgain: Boolean = false,  // Rambo asked a question
     val speak: String? = null,         // what the voice reads (Hindi/Urdu script for a natural accent)
-    val quiet: Boolean = false         // don't talk (e.g. music is starting)
+    val quiet: Boolean = false,        // don't talk (e.g. music is starting)
+    val steps: List<String>? = null    // a custom routine to run, one command per line
 )
 
 /** Turns a Command into a real action on the phone. */
@@ -53,7 +54,7 @@ object Actions {
                 "stop" -> {
                     Speaker.stop()
                     PhoneCtl.stopRinging(a)
-                    Result(reply.ifBlank { "Theek hai." })
+                    if (PhoneCtl.cancelSos()) Result("SOS rok diya.") else Result(reply.ifBlank { "Theek hai." })
                 }
                 "media" -> PhoneCtl.media(a, cmd.s("control"))
                 "screenshot" -> PhoneCtl.global(a, "screenshot")
@@ -72,6 +73,49 @@ object Actions {
                 "forget" -> {
                     val n = Memory.forget(a, cmd.s("fact"))
                     Result(if (n > 0) reply.ifBlank { "Bhula diya." } else "Aisi koi baat yaad nahi thi.")
+                }
+                "vision" -> PhoneCtl.vision(a, cmd.s("mode"), cmd.s("question"))
+                "screen_explain" -> PhoneCtl.screenExplain(a, cmd.s("question"))
+                "answer_call" -> PhoneCtl.answerCall(a, true)
+                "reject_call" -> PhoneCtl.answerCall(a, false)
+                "busy_mode" -> {
+                    val on = cmd.s("state") != "off"
+                    Prefs.putBool(a, "busy", on)
+                    if (cmd.s("message").isNotBlank()) Prefs.put(a, "busy_msg", cmd.s("message"))
+                    Result(reply.ifBlank { if (on) "Busy mode on. WhatsApp pe khud reply kar ${G.dunga(a)}." else "Busy mode off." })
+                }
+                "share_location" -> PhoneCtl.shareLocation(a, cmd.s("contact"))
+                "sos" -> PhoneCtl.sos(a)
+                "dnd" -> PhoneCtl.dnd(a, cmd.s("state") != "off", reply)
+                "routine" -> {
+                    val name = cmd.s("name")
+                    Routines.builtIn(a, name, reply)
+                        ?: Routines.findCustom(a, name)?.let { Result(reply.ifBlank { "$name shuru." }, steps = it) }
+                        ?: Result("$name naam ki routine nahi mili. Brain tab mein bana sakte ho.")
+                }
+                "add_expense" -> {
+                    val amt = cmd.i("amount", 0)
+                    if (amt <= 0) Result("Kitne paise?", listenAgain = true) else {
+                        Expenses.add(a, amt, cmd.s("category"), cmd.s("note"))
+                        val total = Expenses.thisMonth(a).sumOf { it.amount }
+                        Result(reply.ifBlank { "Rs $amt likh diye. Is mahine ka total Rs $total." })
+                    }
+                }
+                "add_event" -> PhoneCtl.addEvent(a, cmd.s("title"), cmd.s("start"), cmd.i("minutes", 60))
+                "set_persona" -> {
+                    val p = cmd.s("persona").lowercase().let { if (it in listOf("dost", "serious", "funny", "motivational")) it else "dost" }
+                    Prefs.put(a, "persona", p)
+                    Result(reply.ifBlank { "Theek hai, ab main $p mode mein hun." })
+                }
+                "translator" -> {
+                    val l = cmd.s("language")
+                    if (l.isBlank() || l.equals("off", true)) {
+                        Prefs.put(a, "translator", "")
+                        Result(reply.ifBlank { "Translator band." })
+                    } else {
+                        Prefs.put(a, "translator", l)
+                        Result(reply.ifBlank { "Translator on: ab jo bolo ge, $l mein bolun${if (Prefs.isGirl(a)) "gi" else "ga"}." })
+                    }
                 }
                 "add_todo" -> {
                     Memory.addTodo(a, cmd.s("task"))

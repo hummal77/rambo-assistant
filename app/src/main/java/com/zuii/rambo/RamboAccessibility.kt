@@ -1,9 +1,20 @@
 package com.zuii.rambo
 
 import android.accessibilityservice.AccessibilityService
+import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.os.Build
 import android.provider.Settings
+import android.view.Display
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.Toast
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -42,6 +53,99 @@ class RamboAccessibility : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        Ui.applyTheme(this)
+        updateBubble()
+    }
+
+    // ---------------------------------------------------------------- screen capture (Android 11+)
+    fun captureScreen(app: Context, question: String) {
+        if (Build.VERSION.SDK_INT < 30) return
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(result: ScreenshotResult) {
+                    try {
+                        val hw = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                        val bmp = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                        result.hardwareBuffer.close()
+                        if (bmp == null) return
+                        VisionActivity.pendingBitmap = bmp
+                        app.startActivity(
+                            Intent(app, VisionActivity::class.java)
+                                .putExtra(VisionActivity.EXTRA_MODE, "screen")
+                                .putExtra(VisionActivity.EXTRA_Q, question)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    } catch (_: Exception) {}
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    Speaker.say(app, "Screenshot nahi ho saka.", null, true)
+                }
+            })
+        } catch (_: Exception) {}
+    }
+
+    // ---------------------------------------------------------------- floating bubble
+    private var bubble: View? = null
+
+    @SuppressLint("ClickableViewAccessibility")
+    fun updateBubble() {
+        val wm = getSystemService(WindowManager::class.java)
+        if (!Prefs.bubbleOn(this)) {
+            bubble?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+            bubble = null
+            return
+        }
+        if (bubble != null) return
+        val size = Ui.dp(this, 58)
+        val orb = OrbView(this)
+        val lp = WindowManager.LayoutParams(
+            size, size,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = Prefs.get(this@RamboAccessibility, "bubble_x", "0").toIntOrNull() ?: 0
+            y = Prefs.get(this@RamboAccessibility, "bubble_y", "600").toIntOrNull() ?: 600
+        }
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false; var downAt = 0L
+        orb.setOnTouchListener { v, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y; moved = false; downAt = System.currentTimeMillis()
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (e.rawX - downX).toInt(); val dy = (e.rawY - downY).toInt()
+                    if (Math.abs(dx) > 12 || Math.abs(dy) > 12) moved = true
+                    lp.x = startX + dx; lp.y = startY + dy
+                    try { wm.updateViewLayout(v, lp) } catch (_: Exception) {}
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) {
+                        if (System.currentTimeMillis() - downAt > 700) {
+                            Prefs.putBool(this, "f_bubble", false)
+                            Toast.makeText(this, "Rambo bubble hidden (Settings se wapas on karo)", Toast.LENGTH_SHORT).show()
+                            updateBubble()
+                        } else {
+                            startActivity(Intent(this, AssistActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    } else {
+                        // snap to the nearest side
+                        val screenW = resources.displayMetrics.widthPixels
+                        lp.x = if (lp.x + size / 2 < screenW / 2) 0 else screenW - size
+                        try { wm.updateViewLayout(v, lp) } catch (_: Exception) {}
+                        Prefs.put(this, "bubble_x", lp.x.toString())
+                        Prefs.put(this, "bubble_y", lp.y.toString())
+                    }
+                }
+            }
+            true
+        }
+        try {
+            wm.addView(orb, lp)
+            bubble = orb
+        } catch (_: Exception) {}
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -102,6 +206,8 @@ class RamboAccessibility : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        bubble?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
+        bubble = null
         instance = null
         super.onDestroy()
     }

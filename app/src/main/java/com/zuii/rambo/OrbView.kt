@@ -73,7 +73,7 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
         val glowR = r * (1.85f + level * 0.4f)
         glow.shader = RadialGradient(
             cx, cy, glowR,
-            intArrayOf(Color.argb(150, 255, 46, 62), Color.argb(45, 255, 46, 62), Color.TRANSPARENT),
+            intArrayOf(Ui.alpha(Ui.RED, 150), Ui.alpha(Ui.RED, 45), Color.TRANSPARENT),
             floatArrayOf(0.35f, 0.65f, 1f), Shader.TileMode.CLAMP
         )
         canvas.drawCircle(cx, cy, glowR, glow)
@@ -84,19 +84,22 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
                 val p = ((t * 0.55f) + i / 3f) % 1f
                 val rr = r * (1.05f + p * 0.75f)
                 ring.strokeWidth = maxR * 0.012f + (1 - p) * maxR * 0.01f
-                ring.color = Color.argb((180 * (1 - p)).toInt(), 255, 60, 75)
+                ring.color = Ui.alpha(Ui.mix(Ui.RED, Color.WHITE, 0.1f), (180 * (1 - p)).toInt())
                 canvas.drawCircle(cx, cy, rr, ring)
             }
         } else {
             ring.strokeWidth = maxR * 0.01f
-            ring.color = Color.argb(90, 255, 46, 62)
+            ring.color = Ui.alpha(Ui.RED, 90)
             canvas.drawCircle(cx, cy, r * 1.18f, ring)
         }
 
         // 3. the core sphere (light from top-left)
         core.shader = RadialGradient(
             cx - r * 0.35f, cy - r * 0.4f, r * 1.6f,
-            intArrayOf(Color.rgb(255, 110, 120), Color.rgb(230, 30, 48), Color.rgb(120, 8, 18), Color.rgb(40, 2, 6)),
+            intArrayOf(
+                Ui.mix(Ui.RED, Color.WHITE, 0.4f), Ui.mix(Ui.RED, Color.BLACK, 0.08f),
+                Ui.mix(Ui.RED, Color.BLACK, 0.52f), Ui.mix(Ui.RED, Color.BLACK, 0.85f)
+            ),
             floatArrayOf(0f, 0.35f, 0.75f, 1f), Shader.TileMode.CLAMP
         )
         canvas.drawCircle(cx, cy, r, core)

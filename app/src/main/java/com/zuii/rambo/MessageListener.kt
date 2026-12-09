@@ -90,7 +90,30 @@ class MessageListener : NotificationListenerService() {
             if (action != null) replyActions[sender] = action
         }
         lastSender = sender
+        // never auto-reply into group chats
+        val isGroup = ex.getBoolean("android.isGroupConversation", false) || sender.contains(":") || sender.contains("@")
+        if (!isGroup) autoReply(appName, sender, action)
         announce(appName, sender, text)
+    }
+
+    private val lastAuto = HashMap<String, Long>()
+
+    /** Busy / driving mode: reply once (per person, per 30 min) straight from the notification. */
+    private fun autoReply(appName: String, sender: String, action: Notification.Action?) {
+        val c = applicationContext
+        if (!Prefs.busyOn(c) || appName != "WhatsApp" || action == null) return
+        val now = System.currentTimeMillis()
+        if (now - (lastAuto[sender] ?: 0L) < 30 * 60 * 1000L) return
+        val inputs = action.remoteInputs ?: return
+        try {
+            val intent = Intent()
+            val bundle = Bundle()
+            val msg = Prefs.busyMsg(c) + " \u2014 ${Prefs.userName(c)} ka assistant Rambo"
+            inputs.forEach { bundle.putCharSequence(it.resultKey, msg) }
+            RemoteInput.addResultsToIntent(inputs, intent, bundle)
+            action.actionIntent.send(c, 0, intent)
+            lastAuto[sender] = now
+        } catch (_: Exception) {}
     }
 
     private fun announce(appName: String, sender: String, text: String) {
