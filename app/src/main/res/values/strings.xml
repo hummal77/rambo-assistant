@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Rambo</string>
+    <string name="accessibility_desc">Lets Rambo press the Send button in WhatsApp after it writes your message. It only watches WhatsApp, and only for a few seconds after you ask it to send something.</string>
+</resources>
