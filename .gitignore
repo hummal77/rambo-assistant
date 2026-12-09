@@ -1,0 +1,10 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+# Downloaded automatically during the GitHub build
+app/src/main/assets/vosk-model/
+model.zip
