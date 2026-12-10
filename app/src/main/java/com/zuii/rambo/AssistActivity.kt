@@ -42,7 +42,7 @@ class AssistActivity : Activity() {
     private var closing = false
     private var busy = false
 
-    private lateinit var orb: OrbView
+    private lateinit var orb: RamboFace
     private lateinit var timing: TextView
     private lateinit var callRow: LinearLayout
     private lateinit var status: TextView
@@ -160,8 +160,9 @@ class AssistActivity : Activity() {
         })
         card.addView(header, Ui.lp())
 
-        orb = OrbView(this)
-        card.addView(orb, LinearLayout.LayoutParams(dp(170), dp(170)).apply { topMargin = dp(4) })
+        val face = Avatars.create(this)
+        orb = face as RamboFace
+        card.addView(face, LinearLayout.LayoutParams(dp(200), dp(200)).apply { topMargin = dp(4) })
 
         status = Ui.text(this, "", 12f, Ui.RED, Ui.BOLD, 0.22f).apply { gravity = Gravity.CENTER }
         heard = Ui.text(this, "", 21f, Ui.TEXT, Ui.BOLD).apply {

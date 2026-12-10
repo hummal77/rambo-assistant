@@ -24,11 +24,16 @@ import kotlin.math.sin
  *  - "core": the classic glowing sphere with an icon
  * Breathes when idle, ripples + grows with your voice when listening.
  */
-class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : View(context) {
+class OrbView(
+    context: Context,
+    private val iconRes: Int = R.drawable.ic_mic,
+    /** bare = only the glow and rings (used behind the video avatar) */
+    private val bare: Boolean = false
+) : View(context), RamboFace {
 
     enum class Mode { IDLE, LISTENING, THINKING, SPEAKING, HAPPY, SAD }
 
-    var mode: Mode = Mode.IDLE
+    override var mode: Mode = Mode.IDLE
         set(v) {
             field = v
             if (v == Mode.HAPPY || v == Mode.SAD) moodUntil = t + 1.8f
@@ -58,11 +63,11 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
     private val icon: Drawable? = context.getDrawable(iconRes)?.mutate()
 
     /** The face is used for the main Rambo core (mic icon) when the avatar setting is "face". */
-    private val face: Boolean = iconRes == R.drawable.ic_mic && Prefs.get(context, "avatar", "face") == "face"
+    private val face: Boolean = !bare && iconRes == R.drawable.ic_mic && Prefs.get(context, "avatar", "face") == "face"
 
     /** Your own photo, animated (avatar setting "photo"). */
     private val photo: AvatarData? =
-        if (iconRes == R.drawable.ic_mic && Prefs.get(context, "avatar", "face") == "photo") Avatar.load(context) else null
+        if (!bare && iconRes == R.drawable.ic_mic && Prefs.get(context, "avatar", "face") == "photo") Avatar.load(context) else null
     private val photoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val clip = Path()
     private val MESH = 24
@@ -81,12 +86,12 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
         }
     }
 
-    fun setLevel(v: Float) {
+    override fun setLevel(v: Float) {
         targetLevel = v.coerceIn(0f, 1f)
     }
 
     /** Quick reaction: smile (true) or sad face (false). */
-    fun react(happy: Boolean) {
+    override fun react(happy: Boolean) {
         mode = if (happy) Mode.HAPPY else Mode.SAD
     }
 
@@ -105,7 +110,7 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
         val cx = width / 2f
         val cy = height / 2f
         val maxR = min(width, height) / 2f
-        val base = maxR * (if (photo != null) 0.66f else 0.52f)
+        val base = maxR * (if (photo != null || bare) 0.66f else 0.52f)
 
         val breathe = when (mode) {
             Mode.IDLE, Mode.HAPPY, Mode.SAD -> 0.03f * sin(t * 2.2f)
@@ -138,6 +143,8 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
             ring.color = Ui.alpha(Ui.RED, 90)
             canvas.drawCircle(cx, cy, r * 1.18f, ring)
         }
+
+        if (bare) return   // the video sits on top
 
         // 3. the core sphere (light from top-left)
         core.shader = RadialGradient(
@@ -199,7 +206,7 @@ class OrbView(context: Context, private val iconRes: Int = R.drawable.ic_mic) : 
         val blink = if (a.warp) blinkAmount() else 0f
         mouth += (mouthTarget(speaking) - mouth) * 0.45f
         val open = mouth.coerceIn(0f, 1f)
-        val jaw = open * a.eyeD * 0.42f          // how far the chin drops (0..1 space)
+        val jaw = open * a.eyeD * 0.3f           // how far the chin drops (0..1 space)
         val lift = open * a.eyeD * 0.07f         // upper lip lifts a little
         val left = cx - r
         val top = cy - r

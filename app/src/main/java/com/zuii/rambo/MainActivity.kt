@@ -581,7 +581,7 @@ class MainActivity : Activity() {
             }
             setPadding(dp(16), dp(18), dp(16), dp(16))
         }
-        val orb = OrbView(this).apply {
+        val orb = Avatars.create(this).apply {
             setOnClickListener { save(); startActivity(Intent(this@MainActivity, AssistActivity::class.java)) }
         }
         hero.addView(orb, LinearLayout.LayoutParams(dp(200), dp(200)))
@@ -1164,14 +1164,24 @@ class MainActivity : Activity() {
         }
         card.addView(row)
         card.addView(Ui.text(this, "Rambo\u2019s look", 13f, Ui.MUTED, Ui.MEDIUM).apply { setPadding(0, dp(16), 0, dp(10)) })
-        card.addView(Ui.segmented(this, listOf("face" to "Face", "photo" to "My photo", "core" to "Core"),
+        card.addView(Ui.segmented(this, listOf("face" to "Face", "photo" to "Photo", "video" to "Video \u2728", "core" to "Core"),
             Prefs.get(this, "avatar", "face")) {
-            if (it == "photo" && !Avatar.has(this)) {
-                pickAvatar()
-            } else {
-                Prefs.put(this, "avatar", it); save(); recreate()
+            when {
+                it == "photo" && !Avatar.has(this) -> pickAvatar()
+                it == "video" && !Avatars.hasVideo(this) -> {
+                    Toast.makeText(this, "Pehle neeche se \u201CTalking video\u201D chuno", Toast.LENGTH_LONG).show()
+                }
+                else -> { Prefs.put(this, "avatar", it); save(); recreate() }
             }
         })
+        val vids = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
+        vids.addView(Ui.ghostButton(this, (if (Avatars.idleFile(this).exists()) "\u2713 " else "") + "Idle video") { pickVideo(78) },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) })
+        vids.addView(Ui.ghostButton(this, (if (Avatars.talkFile(this).exists()) "\u2713 " else "") + "Talking video") { pickVideo(79) },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(5) })
+        card.addView(vids)
+        card.addView(Ui.text(this, "Video: 2 chhoti AI videos (5\u201315 sec) usi larki ki. Idle = munh band, saans/palak. Talking = bolti hui. Rambo jab bolega talking video chalegi, chup hone pe idle. Videos sirf phone pe rehti hain.",
+            12f, Ui.DIM).apply { setPadding(dp(4), dp(8), dp(4), 0) })
         card.addView(Ui.ghostButton(this, "\uD83D\uDCF7  Choose Rambo\u2019s photo") { pickAvatar() },
             Ui.lp().apply { topMargin = dp(10) })
         card.addView(Ui.text(this, "Ek saaf, seedhi photo chuno jis mein chehra saamne ho. Rambo us ki aankhen jhapkayega aur bolte waqt munh hilayega. Photo sirf phone pe rehti hai.",
@@ -1451,6 +1461,14 @@ class MainActivity : Activity() {
         main.postDelayed({ refreshHome() }, 700)
     }
 
+    private fun pickVideo(code: Int) {
+        try {
+            startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("video/*"), code)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Gallery nahi khuli", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun pickAvatar() {
         try {
             startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 77)
@@ -1462,6 +1480,31 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if ((requestCode == 78 || requestCode == 79) && resultCode == RESULT_OK) {
+            val vuri = data?.data ?: return
+            val dest = if (requestCode == 78) Avatars.idleFile(this) else Avatars.talkFile(this)
+            Toast.makeText(this, "Video copy ho rahi hai\u2026", Toast.LENGTH_SHORT).show()
+            val app = applicationContext
+            Thread {
+                val ok = try {
+                    app.contentResolver.openInputStream(vuri)?.use { input ->
+                        java.io.FileOutputStream(dest).use { out -> input.copyTo(out) }
+                    } != null
+                } catch (e: Exception) { false }
+                main.post {
+                    if (isFinishing) return@post
+                    if (!ok) {
+                        Toast.makeText(this, "Video copy nahi hui", Toast.LENGTH_SHORT).show(); return@post
+                    }
+                    Toast.makeText(this, if (requestCode == 78) "Idle video set \u2713" else "Talking video set \u2713", Toast.LENGTH_SHORT).show()
+                    save()
+                    if (Avatars.hasVideo(this)) Prefs.put(this, "avatar", "video")
+                    RamboAccessibility.instance?.resetBubble()
+                    recreate()
+                }
+            }.start()
+            return
+        }
         if (requestCode != 77 || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         Toast.makeText(this, "Chehra dhoond raha hun\u2026", Toast.LENGTH_SHORT).show()

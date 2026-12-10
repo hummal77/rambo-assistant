@@ -46,6 +46,7 @@ object Speaker {
     @Volatile var levelLive = false
         private set
     private var viz: Visualizer? = null
+    @Volatile private var peak = 0.05f
 
     private fun watch(sessionId: Int) {
         unwatch()
@@ -62,7 +63,9 @@ object Speaker {
                         sum += x * x
                     }
                     val rms = kotlin.math.sqrt(sum / w.size).toFloat()
-                    val target = (rms * 3.2f).coerceIn(0f, 1f)
+                    // normalise against the recent loudest part, so the mouth closes between syllables
+                    peak = maxOf(rms, peak * 0.985f, 0.05f)
+                    val target = ((rms - 0.025f) / (peak - 0.025f)).coerceIn(0f, 1f)
                     // fast open, slightly slower close: looks like real speech
                     level += (target - level) * (if (target > level) 0.75f else 0.35f)
                 }
