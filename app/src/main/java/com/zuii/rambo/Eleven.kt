@@ -66,8 +66,11 @@ object Eleven {
         }
     }
 
-    /** Turns text into an mp3 file. Throws on any problem (caller falls back to the phone voice). */
-    fun synth(c: Context, text: String): File {
+    /**
+     * Turns text into an mp3 file + the exact timing of every letter (for lip-sync).
+     * Throws on any problem (caller falls back to the phone voice).
+     */
+    fun synth(c: Context, text: String): Pair<File, List<VisKey>?> {
         val key = Prefs.elevenKey(c)
         var voice = Prefs.elevenVoice(c)
         if (voice.isBlank()) {
@@ -91,7 +94,7 @@ object Eleven {
         throw last ?: IllegalStateException("ElevenLabs failed")
     }
 
-    private fun request(c: Context, key: String, voice: String, model: String, text: String, hindi: Boolean): File {
+    private fun request(c: Context, key: String, voice: String, model: String, text: String, hindi: Boolean): Pair<File, List<VisKey>?> {
         // Calm, steady delivery: "!" makes ElevenLabs voices shout, and low stability makes them over-act.
         val calm = text.replace("!", ".").replace("\u0964\u0964", "\u0964").trim()
         val body = JSONObject()
@@ -105,6 +108,16 @@ object Eleven {
                     .put("use_speaker_boost", true)
             )
         if (hindi && model != "eleven_multilingual_v2") body.put("language_code", "hi")
+        if (Prefs.get(c, "eleven_ts", "1") == "1") {
+            try {
+                return timed(c, key, voice, body)
+            } catch (e: HttpError) {
+                // timing endpoint not available for this key/model: remember, use the plain one
+                if (e.code in listOf(404, 405, 422)) Prefs.put(c, "eleven_ts", "0") else throw e
+            } catch (e: org.json.JSONException) {
+                Prefs.put(c, "eleven_ts", "0")
+            }
+        }
 
         val conn = URL("$BASE/text-to-speech/$voice?output_format=mp3_44100_128").openConnection() as HttpURLConnection
         try {
@@ -122,7 +135,44 @@ object Eleven {
             }
             val f = File(c.cacheDir, "rambo_voice_${System.nanoTime()}.mp3")
             conn.inputStream.use { input -> f.outputStream().use { input.copyTo(it) } }
-            return f
+            return f to null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** Same voice, but ElevenLabs also says when each letter is spoken -> the avatar's lips follow exactly. */
+    private fun timed(c: Context, key: String, voice: String, body: JSONObject): Pair<File, List<VisKey>?> {
+        val conn = URL("$BASE/text-to-speech/$voice/with-timestamps?output_format=mp3_44100_128").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 7000
+            conn.readTimeout = 25000
+            conn.doOutput = true
+            conn.setRequestProperty("xi-api-key", key)
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.setRequestProperty("Accept", "application/json")
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw HttpError(code, conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "")
+            }
+            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            val audio = android.util.Base64.decode(json.getString("audio_base64"), android.util.Base64.DEFAULT)
+            val f = File(c.cacheDir, "rambo_voice_${System.nanoTime()}.mp3")
+            f.writeBytes(audio)
+            val al = json.optJSONObject("alignment") ?: json.optJSONObject("normalized_alignment")
+            val track = al?.let {
+                val ch = it.getJSONArray("characters")
+                val st = it.getJSONArray("character_start_times_seconds")
+                val en = it.getJSONArray("character_end_times_seconds")
+                Lips.track(
+                    List(ch.length()) { i -> ch.getString(i) },
+                    List(st.length()) { i -> st.getDouble(i) },
+                    List(en.length()) { i -> en.getDouble(i) }
+                )
+            }
+            return f to track
         } finally {
             conn.disconnect()
         }

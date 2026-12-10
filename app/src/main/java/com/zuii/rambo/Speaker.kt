@@ -47,13 +47,49 @@ object Speaker {
         private set
     private var viz: Visualizer? = null
     @Volatile private var peak = 0.05f
+    /** -1 = round sound ("oo"), +1 = bright sound ("ee"): from the voice's frequencies, for the phone voice. */
+    @Volatile var tone = 0f
+        private set
+    /** Exact letter timing for the ElevenLabs voice now playing (null = unknown). */
+    @Volatile private var track: List<VisKey>? = null
+
+    /**
+     * The mouth shape for this very moment of Rambo's speech.
+     * ElevenLabs: from its per-letter timing (exact). Phone voice: from loudness + sound colour.
+     */
+    fun mouth(): Pair<Vis, Float> {
+        val p = player
+        if (realBusy) {
+            val playing = try { p != null && p.isPlaying } catch (e: Exception) { false }
+            if (!playing) return Vis.REST to 0f          // still fetching the voice: keep the mouth closed
+            val t = track
+            val ms = try { p!!.currentPosition } catch (e: Exception) { -1 }
+            if (t != null && ms >= 0) {
+                val k = Lips.at(t, ms + 45) ?: return Vis.REST to 0f
+                if (k.vis == Vis.REST) return Vis.REST to 0f
+                var a = k.strength
+                if (levelLive) a *= if (level < 0.05f) 0.35f else (0.6f + 0.55f * level).coerceAtMost(1.1f)
+                return k.vis to a.coerceIn(0f, 1f)
+            }
+        }
+        if (!isSpeaking()) return Vis.REST to 0f
+        if (!levelLive) {
+            val ph = (System.currentTimeMillis() % 420) / 420f
+            return Vis.A to (0.25f + 0.45f * kotlin.math.abs(kotlin.math.sin(ph * Math.PI)).toFloat())
+        }
+        val lv = level
+        if (lv < 0.12f) return Vis.REST to 0f
+        val v = when { tone > 0.25f -> Vis.E; tone < -0.3f -> Vis.O; lv < 0.3f -> Vis.C; else -> Vis.A }
+        return v to lv
+    }
 
     private fun watch(sessionId: Int) {
         unwatch()
         if (sessionId == 0) return
         try {
             val v = Visualizer(sessionId)
-            v.captureSize = Visualizer.getCaptureSizeRange()[0].coerceAtLeast(128)
+            val range = Visualizer.getCaptureSizeRange()
+            v.captureSize = 512.coerceIn(range[0], range[1])
             v.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
                 override fun onWaveFormDataCapture(vis: Visualizer?, wave: ByteArray?, rate: Int) {
                     val w = wave ?: return
@@ -69,8 +105,26 @@ object Speaker {
                     // fast open, slightly slower close: looks like real speech
                     level += (target - level) * (if (target > level) 0.75f else 0.35f)
                 }
-                override fun onFftDataCapture(vis: Visualizer?, fft: ByteArray?, rate: Int) {}
-            }, Visualizer.getMaxCaptureRate(), true, false)
+                override fun onFftDataCapture(vis: Visualizer?, fft: ByteArray?, rate: Int) {
+                    val f = fft ?: return
+                    val n = f.size
+                    if (n < 8 || rate <= 0) return
+                    val hzPerBin = (rate / 1000f) / n
+                    var lo = 0f; var hi = 0f
+                    var k = 1
+                    while (k < n / 2) {
+                        val re = f[2 * k].toFloat(); val im = f[2 * k + 1].toFloat()
+                        val e = re * re + im * im
+                        val hz = k * hzPerBin
+                        if (hz in 250f..900f) lo += e else if (hz in 1700f..3600f) hi += e
+                        k++
+                    }
+                    if (lo + hi > 1f) {
+                        val t = (hi * 1.6f - lo) / (hi * 1.6f + lo)
+                        tone += (t - tone) * 0.35f
+                    }
+                }
+            }, Visualizer.getMaxCaptureRate(), true, true)
             v.enabled = true
             viz = v
             levelLive = true
@@ -124,15 +178,17 @@ object Speaker {
         realBusy = true
         val text = natural?.takeIf { it.isNotBlank() } ?: display
         Thread {
-            val file = try {
+            val got = try {
                 Eleven.synth(app, text).also { lastRealError = "" }
             } catch (e: HttpError) {
                 lastRealError = Eleven.explain(e); null
             } catch (e: Exception) {
                 lastRealError = "ElevenLabs: ${e.message ?: "internet check karo"}"; null
             }
+            val file = got?.first
             main.post {
                 if (sayToken != token) return@post  // something newer started talking
+                track = got?.second
                 if (file == null) {
                     realBusy = false
                     speak(phoneText, onDone)
@@ -301,6 +357,7 @@ object Speaker {
 
     fun stop() {
         unwatch()
+        track = null
         sayToken = 0L
         realBusy = false
         try { player?.stop() } catch (_: Exception) {}

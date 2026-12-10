@@ -1169,11 +1169,15 @@ class MainActivity : Activity() {
             when {
                 it == "photo" && !Avatar.has(this) -> pickAvatar()
                 it == "video" && !Avatars.hasVideo(this) -> {
-                    Toast.makeText(this, "Pehle neeche se \u201CTalking video\u201D chuno", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Pehle neeche se \u201CFace pack\u201D chuno", Toast.LENGTH_LONG).show()
                 }
                 else -> { Prefs.put(this, "avatar", it); save(); recreate() }
             }
         })
+        card.addView(Ui.ghostButton(this, (if (Avatars.hasPack(this)) "\u2713 " else "") + "\uD83D\uDC44  Face pack (lip-sync .zip)") { pickPack() },
+            Ui.lp().apply { topMargin = dp(10) })
+        card.addView(Ui.text(this, "Face pack = larki ki idle video + us ke asli munh ki shapes. Rambo jo harf bolega, hont wohi shape banayenge (ElevenLabs ke saath har harf ka exact time). File sirf phone pe rehti hai.",
+            12f, Ui.DIM).apply { setPadding(dp(4), dp(8), dp(4), 0) })
         val vids = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
         vids.addView(Ui.ghostButton(this, (if (Avatars.idleFile(this).exists()) "\u2713 " else "") + "Idle video") { pickVideo(78) },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) })
@@ -1469,6 +1473,16 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun pickPack() {
+        try {
+            val i = Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+                .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+            startActivityForResult(i, 80)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Files nahi khuli", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun pickAvatar() {
         try {
             startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 77)
@@ -1480,6 +1494,26 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 80 && resultCode == RESULT_OK) {
+            val zuri = data?.data ?: return
+            Toast.makeText(this, "Face pack lag raha hai\u2026", Toast.LENGTH_SHORT).show()
+            val app = applicationContext
+            Thread {
+                val ok = try { Avatars.importPack(app, zuri) } catch (e: Exception) { false }
+                main.post {
+                    if (isFinishing) return@post
+                    if (!ok) {
+                        Toast.makeText(this, "Yeh sahi face pack nahi hai (Rambo_face.zip chuno)", Toast.LENGTH_LONG).show(); return@post
+                    }
+                    Toast.makeText(this, "Face pack set \u2713 Ab hont har harf pe hilenge \uD83D\uDC44", Toast.LENGTH_LONG).show()
+                    save()
+                    Prefs.put(this, "avatar", "video")
+                    RamboAccessibility.instance?.resetBubble()
+                    recreate()
+                }
+            }.start()
+            return
+        }
         if ((requestCode == 78 || requestCode == 79) && resultCode == RESULT_OK) {
             val vuri = data?.data ?: return
             val dest = if (requestCode == 78) Avatars.idleFile(this) else Avatars.talkFile(this)
