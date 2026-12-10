@@ -1164,15 +1164,24 @@ class MainActivity : Activity() {
         }
         card.addView(row)
         card.addView(Ui.text(this, "Rambo\u2019s look", 13f, Ui.MUTED, Ui.MEDIUM).apply { setPadding(0, dp(16), 0, dp(10)) })
-        card.addView(Ui.segmented(this, listOf("face" to "Face", "photo" to "Photo", "video" to "Video \u2728", "core" to "Core"),
+        card.addView(Ui.segmented(this, listOf("face" to "Face", "photo" to "Photo", "video" to "Video", "3d" to "3D \u2728", "core" to "Core"),
             Prefs.get(this, "avatar", "face")) {
             when {
                 it == "photo" && !Avatar.has(this) -> pickAvatar()
                 it == "video" && !Avatars.hasVideo(this) -> {
                     Toast.makeText(this, "Pehle neeche se \u201CFace pack\u201D chuno", Toast.LENGTH_LONG).show()
                 }
+                it == "3d" && !Avatar3D.hasModel(this) -> pickVrm()
                 else -> { Prefs.put(this, "avatar", it); save(); recreate() }
             }
+        })
+        card.addView(Ui.ghostButton(this, (if (Avatar3D.hasModel(this)) "\u2713 " else "") + "\u2728  3D model (.vrm)") { pickVrm() },
+            Ui.lp().apply { topMargin = dp(10) })
+        card.addView(Ui.text(this, "3D = VRoid Studio wali larki. Har harf pe hont, palkein, saans, sar hilana, khushi/udaasi. File sirf phone pe rehti hai.",
+            12f, Ui.DIM).apply { setPadding(dp(4), dp(8), dp(4), dp(8)) })
+        card.addView(Ui.text(this, "3D camera", 12f, Ui.MUTED).apply { setPadding(dp(4), 0, 0, dp(6)) })
+        card.addView(Ui.segmented(this, listOf("0.8" to "Door", "1" to "Normal", "1.25" to "Qareeb"), Prefs.get(this, "av3d_zoom", "1")) {
+            Prefs.put(this, "av3d_zoom", it); save(); RamboAccessibility.instance?.resetBubble(); recreate()
         })
         card.addView(Ui.ghostButton(this, (if (Avatars.hasPack(this)) "\u2713 " else "") + "\uD83D\uDC44  Face pack (lip-sync .zip)") { pickPack() },
             Ui.lp().apply { topMargin = dp(10) })
@@ -1215,7 +1224,7 @@ class MainActivity : Activity() {
             "f_fx", Prefs.getBool(this, "f_fx", true)) { if (Prefs.getBool(this, "f_fx", true)) SoundFx.done(this) }
         toggle(R.drawable.ic_mute, "Interrupt Rambo", "Say \u201CStop\u201D or \u201CWait\u201D (or tap) while he talks",
             "f_interrupt", Prefs.getBool(this, "f_interrupt", true))
-        toggle(R.drawable.ic_chat, "Announce new messages", "“Billa ka WhatsApp: kahan ho?”",
+        toggle(R.drawable.ic_chat, "Announce new messages", "Off = sirf poochne pe batayega (\u201Ckiska msg aya?\u201D)",
             "f_announce", Prefs.announce(this))
         toggle(R.drawable.ic_call, "Call announcer", "\u201CBilla ki call aa rahi hai\u201D + Utha lo / Kaat do",
             "f_calls", Prefs.callAnnounce(this))
@@ -1473,6 +1482,15 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun pickVrm() {
+        try {
+            val i = Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+            startActivityForResult(i, 81)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Files nahi khuli", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun pickPack() {
         try {
             val i = Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
@@ -1494,6 +1512,24 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 81 && resultCode == RESULT_OK) {
+            val vuri = data?.data ?: return
+            Toast.makeText(this, "3D model lag raha hai\u2026", Toast.LENGTH_SHORT).show()
+            val app = applicationContext
+            Thread {
+                val err = Avatar3D.import(app, vuri)
+                main.post {
+                    if (isFinishing) return@post
+                    if (err != null) { Toast.makeText(this, err, Toast.LENGTH_LONG).show(); return@post }
+                    Toast.makeText(this, "3D Rambo set \u2713", Toast.LENGTH_LONG).show()
+                    save()
+                    Prefs.put(this, "avatar", "3d")
+                    RamboAccessibility.instance?.resetBubble()
+                    recreate()
+                }
+            }.start()
+            return
+        }
         if (requestCode == 80 && resultCode == RESULT_OK) {
             val zuri = data?.data ?: return
             Toast.makeText(this, "Face pack lag raha hai\u2026", Toast.LENGTH_SHORT).show()

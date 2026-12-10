@@ -31,8 +31,14 @@ object Avatars {
     fun hasVideo(c: Context) = hasPack(c) || talkFile(c).exists()
 
     /** The main Rambo face for Home, the pop-up and the bubble. */
-    fun create(c: Context): View =
-        if (Prefs.get(c, "avatar", "face") == "video" && hasVideo(c)) VideoFace(c) else OrbView(c)
+    fun create(c: Context): View {
+        val av = Prefs.get(c, "avatar", "face")
+        return when {
+            av == "3d" && Avatar3D.hasModel(c) -> Avatar3D(c)
+            av == "video" && hasVideo(c) -> VideoFace(c)
+            else -> OrbView(c)
+        }
+    }
 
     /** Unpacks a face pack .zip (idle.mp4, mouths.png, face.json). Returns true when it's valid. */
     fun importPack(c: Context, uri: android.net.Uri): Boolean {

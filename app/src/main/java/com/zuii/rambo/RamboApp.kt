@@ -11,6 +11,11 @@ class RamboApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Notifs.createChannels(this)
+        // v5.0: new messages are no longer spoken by themselves (only when asked)
+        if (!Prefs.getBool(this, "mig_announce5", false)) {
+            Prefs.putBool(this, "f_announce", false)
+            Prefs.putBool(this, "mig_announce5", true)
+        }
         Speaker.init(this)
     }
 }

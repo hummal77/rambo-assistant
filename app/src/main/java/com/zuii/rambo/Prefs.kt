@@ -36,7 +36,8 @@ object Prefs {
     fun city(c: Context) = get(c, "city").trim()
     fun groqKey(c: Context) = get(c, "groq_key").trim()
     fun conversation(c: Context) = getBool(c, "f_conv", true)
-    fun announce(c: Context) = getBool(c, "f_announce", true)
+    /** Speak new messages by itself? Off by default: Rambo tells only when asked ("kiska msg aya?"). */
+    fun announce(c: Context) = getBool(c, "f_announce", false)
     fun namazOn(c: Context) = getBool(c, "f_namaz", true)
     fun namazBefore(c: Context) = (get(c, "namaz_before", "10").toIntOrNull() ?: 10).coerceIn(0, 60)
     fun briefOn(c: Context) = getBool(c, "f_brief", false)

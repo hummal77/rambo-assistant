@@ -340,6 +340,11 @@ object LocalParser {
         if (Regex("\\b(kahan|kidhar) (ho|hai|hain)\\b").containsMatchIn(t) &&
             (t.contains("rambo") || t.contains("phone") || bare in setOf("kahan ho", "kidhar ho", "kahan ho tum", "tum kahan ho")))
             return Command(JSONObject().put("action", "find_phone").put("reply", ""))
+        // "kiska msg aya?", "koi message aya?", "naye messages sunao" -> read them right away
+        if (Regex("\\b(msg|msgs|message|messages|massage|whatsapp)\\b").containsMatchIn(t) &&
+            Regex("\\b(kiska|kis ka|kiske|kis ke|kon|kaun|koi|aya|aaya|aye|aaye|ae|naye|new|sunao|parho|batao|bata|check)\\b").containsMatchIn(t) &&
+            !Regex("\\b(bhejo|bhej|send|likho|bolo|bol do|reply|jawab)\\b").containsMatchIn(t))
+            return Command(JSONObject().put("action", "read_messages").put("reply", ""))
         return quickMusic(text)
     }
 
