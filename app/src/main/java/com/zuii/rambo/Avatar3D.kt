@@ -60,6 +60,8 @@ class Avatar3D(context: Context) : FrameLayout(context), RamboFace {
     private val glow = OrbView(context, R.drawable.ic_mic, bare = true)
     private val circle = FrameLayout(context)
     private val web = WebView(context)
+    private val status = android.widget.TextView(context)
+    private var loaded = false
     private var reactUntil = 0L
     private var reactHappy = true
     @Volatile private var curMode = OrbView.Mode.IDLE
@@ -96,11 +98,19 @@ class Avatar3D(context: Context) : FrameLayout(context), RamboFace {
         }
 
         @JavascriptInterface
-        fun ready() {}
+        fun ready() {
+            post { loaded = true; status.visibility = View.GONE }
+        }
+
+        @JavascriptInterface
+        fun progress(pct: Int) {
+            post { if (!loaded) status.text = "3D Rambo aa rahi hai\u2026 $pct%" }
+        }
 
         @JavascriptInterface
         fun error(msg: String) {
             android.util.Log.w("Rambo3D", msg)
+            post { if (!loaded) { status.visibility = View.VISIBLE; status.text = "3D error:\n" + msg.take(160) } }
         }
     }
 
@@ -134,9 +144,18 @@ class Avatar3D(context: Context) : FrameLayout(context), RamboFace {
             mediaPlaybackRequiresUserGesture = true
         }
         web.addJavascriptInterface(Bridge(), "RamboBridge")
+        WebView.setWebContentsDebuggingEnabled(true)
+        web.webChromeClient = object : android.webkit.WebChromeClient() {
+            override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
+                if (m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) Bridge().error(m.message())
+                return true
+            }
+        }
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val url = request.url
+                // blob:/data: (textures inside the model) are handled by the WebView itself
+                if (url.scheme != "http" && url.scheme != "https") return null
                 if (url.host != "rambo.local") return WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), "".byteInputStream())
                 val headers = mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "no-cache")
                 return try {
@@ -154,6 +173,15 @@ class Avatar3D(context: Context) : FrameLayout(context), RamboFace {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
         }
         circle.addView(web, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        status.setTextColor(Color.WHITE)
+        status.textSize = 11f
+        status.gravity = Gravity.CENTER
+        status.setPadding(24, 24, 24, 24)
+        status.text = "3D Rambo aa rahi hai\u2026"
+        circle.addView(status, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        postDelayed({
+            if (!loaded && status.text.startsWith("3D Rambo aa rahi hai")) status.text = "3D load nahi hui (30 sec).\nSettings mein .vrm dobara chuno"
+        }, 30000)
         addView(circle, LayoutParams(0, 0, Gravity.CENTER))
         addView(object : View(context) {
             private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
